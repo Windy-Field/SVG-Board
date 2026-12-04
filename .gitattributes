@@ -1,0 +1,2 @@
+# Windows 批处理使用 CRLF，避免检出后的换行影响命令解析
+*.cmd text eol=crlf
