@@ -6,8 +6,10 @@
   "height": 800,
   "shapes": [
     {
-      "id": "01d9309e-4ac3-425d-b644-d7f1b6d602f1",
+      "id": "34e5fa6a-ad4a-4650-902e-042fff1e3cf4",
       "kind": "text",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "课程作业提交流程",
       "x": 160,
       "y": 95,
@@ -44,8 +46,10 @@
       }
     },
     {
-      "id": "1f0d4b20-cffb-4824-b668-6152b3ea129c",
+      "id": "8f4f16f9-3ea3-4c51-9288-83797ecebee9",
       "kind": "ellipse",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "开始",
       "x": 160,
       "y": 230,
@@ -82,8 +86,10 @@
       }
     },
     {
-      "id": "5523b622-5394-4fe6-bdb9-5e74542d1c67",
+      "id": "caf139d8-68db-4be7-9dc4-08a0b8778c34",
       "kind": "rect",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "准备作业材料",
       "x": 370,
       "y": 230,
@@ -120,8 +126,10 @@
       }
     },
     {
-      "id": "214bb762-42f4-4403-aae6-3575ae81fe74",
+      "id": "e2683c86-552e-40a7-9277-776c078344c5",
       "kind": "diamond",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "材料完整？",
       "x": 640,
       "y": 210,
@@ -158,8 +166,10 @@
       }
     },
     {
-      "id": "bbeb5717-4911-4375-b8fa-1b9f0ad1a731",
+      "id": "26dc24bb-42fd-4317-9635-9f1c6994f7fc",
       "kind": "rect",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "提交作业",
       "x": 910,
       "y": 230,
@@ -196,8 +206,10 @@
       }
     },
     {
-      "id": "9766b2d4-0ca3-4646-83b3-720e60598ebd",
+      "id": "fbd7799d-b5bc-4d64-bdd8-f3b32562ec7a",
       "kind": "rect",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "补充材料",
       "x": 640,
       "y": 440,
@@ -234,8 +246,10 @@
       }
     },
     {
-      "id": "6fc51cf4-9b42-4753-a384-728a4c788dd4",
+      "id": "9f731d4c-7c07-40c3-ab67-c838d78906de",
       "kind": "ellipse",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "完成",
       "x": 920,
       "y": 440,
@@ -272,8 +286,10 @@
       }
     },
     {
-      "id": "ddae931c-059f-47cd-9d99-1629c2cd7a4f",
+      "id": "022c1f91-43f1-47f0-9ae6-5ef4532b9e16",
       "kind": "connector",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "开始 → 准备作业材料",
       "x": 300,
       "y": 262,
@@ -307,14 +323,16 @@
       "relation": {
         "kind": "connector",
         "sources": [
-          "1f0d4b20-cffb-4824-b668-6152b3ea129c",
-          "5523b622-5394-4fe6-bdb9-5e74542d1c67"
+          "8f4f16f9-3ea3-4c51-9288-83797ecebee9",
+          "caf139d8-68db-4be7-9dc4-08a0b8778c34"
         ]
       }
     },
     {
-      "id": "b30625e0-02fb-493c-b93c-5b1e58a22b7d",
+      "id": "089744d0-b4d8-40e5-b0e5-3714674786aa",
       "kind": "connector",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "准备作业材料 → 材料完整？",
       "x": 550,
       "y": 262,
@@ -348,14 +366,16 @@
       "relation": {
         "kind": "connector",
         "sources": [
-          "5523b622-5394-4fe6-bdb9-5e74542d1c67",
-          "214bb762-42f4-4403-aae6-3575ae81fe74"
+          "caf139d8-68db-4be7-9dc4-08a0b8778c34",
+          "e2683c86-552e-40a7-9277-776c078344c5"
         ]
       }
     },
     {
-      "id": "57b8611a-8f62-4f77-86cf-e217180dd444",
+      "id": "93817a6d-4c27-42da-a10e-e7e6f62468bc",
       "kind": "connector",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "材料完整？ → 提交作业",
       "x": 820,
       "y": 262,
@@ -389,14 +409,16 @@
       "relation": {
         "kind": "connector",
         "sources": [
-          "214bb762-42f4-4403-aae6-3575ae81fe74",
-          "bbeb5717-4911-4375-b8fa-1b9f0ad1a731"
+          "e2683c86-552e-40a7-9277-776c078344c5",
+          "26dc24bb-42fd-4317-9635-9f1c6994f7fc"
         ]
       }
     },
     {
-      "id": "ea7896aa-892e-4223-96ba-c1e2af273847",
+      "id": "abbf7692-dfb4-4993-bc12-2d0710dad0d0",
       "kind": "connector",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "材料完整？ → 补充材料",
       "x": 730,
       "y": 314,
@@ -430,14 +452,16 @@
       "relation": {
         "kind": "connector",
         "sources": [
-          "214bb762-42f4-4403-aae6-3575ae81fe74",
-          "9766b2d4-0ca3-4646-83b3-720e60598ebd"
+          "e2683c86-552e-40a7-9277-776c078344c5",
+          "fbd7799d-b5bc-4d64-bdd8-f3b32562ec7a"
         ]
       }
     },
     {
-      "id": "c9e71a11-44e3-45f1-802d-5c2744553f13",
+      "id": "a5ee4f74-a2a8-45c9-b192-c765fcf7ce36",
       "kind": "connector",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "补充材料 → 准备作业材料",
       "x": 640,
       "y": 472,
@@ -474,8 +498,10 @@
       }
     },
     {
-      "id": "7cff80cc-49ce-4f72-8505-0d4cf469b884",
+      "id": "6c515519-3fc7-4909-a65a-9c4359760e6d",
       "kind": "connector",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "提交作业 → 完成",
       "x": 990,
       "y": 294,
@@ -509,11 +535,12 @@
       "relation": {
         "kind": "connector",
         "sources": [
-          "bbeb5717-4911-4375-b8fa-1b9f0ad1a731",
-          "6fc51cf4-9b42-4753-a384-728a4c788dd4"
+          "26dc24bb-42fd-4317-9635-9f1c6994f7fc",
+          "9f731d4c-7c07-40c3-ab67-c838d78906de"
         ]
       }
     }
   ],
+  "background": "#ffffff",
   "description": "# 项目介绍\n\n## 用途\n\n\n## 图示说明\n\n\n## 备注\n\n"
 }

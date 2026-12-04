@@ -10,7 +10,7 @@ export class OverlapSelection {
   private index = 0;
 
   /** 返回本次单击应选的编号，候选顺序由画布按文字优先排列 */
-  choose(position: Point, ids: string[]): string | undefined {
+  choose(position: Point, ids: string[], skipKey?: string): string | undefined {
     const key = ids.join(",");
     let repeated = false;
     if (this.position !== null) {
@@ -22,6 +22,9 @@ export class OverlapSelection {
       this.index = (this.index + 1) % Math.max(1, ids.length);
     } else {
       this.index = 0;
+      if (skipKey !== undefined && ids.length > 1 && ids[0] === skipKey) {
+        this.index = 1;
+      }
     }
     this.position = position;
     this.candidates = key;

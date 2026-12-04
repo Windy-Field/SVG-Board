@@ -24,7 +24,7 @@ export function hideMessage(): void {
   element.classList.add("message-hidden");
 }
 
-/** 汇报新对象数量，以及跳过的重复交点和无效配对 */
+/** 显示构造结果，只有没有生成对象时才说明原因 */
 export function notifyConstruction(result: ConstructionResult): void {
   let message = "未创建对象";
   if (result.created.length === 1) {
@@ -32,11 +32,10 @@ export function notifyConstruction(result: ConstructionResult): void {
   } else if (result.created.length > 1) {
     message = "已创建 " + result.created.length + " 个构造对象";
   }
-  if (result.duplicates > 0) {
-    message = message + "，跳过 " + result.duplicates + " 个已有或重合的交点";
-  }
-  if (result.invalid > 0) {
-    message = message + "，" + result.invalid + " 组无有效结果";
+  if (result.created.length === 0 && result.duplicates > 0) {
+    message = "交点已存在";
+  } else if (result.created.length === 0 && result.invalid > 0) {
+    message = "无有效构造结果";
   }
   notify(message);
 }

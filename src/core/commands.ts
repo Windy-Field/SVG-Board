@@ -19,12 +19,15 @@ const CONSTRUCTION_COLOR = "#148063";
 // 复制对象的名称后缀，超过名称上限时先截短原名称
 const COPY_SUFFIX = " 副本";
 
-/** 删除选中对象和依赖它们的构造，返回被删除的对象数量 */
+/** 删除选中对象和依赖它们的构造，同时解除受影响的路径文字绑定，返回被删除的对象数量 */
 export function deleteShapes(document: BoardDocument, selectedIds: string[]): number {
   const deleted = getDependentIds(document, selectedIds);
   const remaining: Shape[] = [];
   for (const shape of document.shapes) {
     if (!deleted.has(shape.id)) {
+      if (shape.textPathId !== undefined && deleted.has(shape.textPathId)) {
+        delete shape.textPathId;
+      }
       remaining.push(shape);
     }
   }
@@ -66,6 +69,12 @@ export function pasteShapes(document: BoardDocument, clipboard: Shape[]): string
       const source = ids.get(shape.relation.sources[index]);
       if (source !== undefined) {
         shape.relation.sources[index] = source;
+      }
+    }
+    if (shape.textPathId !== undefined) {
+      const targetPath = ids.get(shape.textPathId);
+      if (targetPath !== undefined) {
+        shape.textPathId = targetPath;
       }
     }
     if (!isDependent(shape) && shape.kind !== "function") {

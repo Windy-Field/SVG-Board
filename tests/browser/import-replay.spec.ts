@@ -82,7 +82,7 @@ async function testSvgImport(): Promise<void> {
     const filepath = await file.path();
     await page.getByRole("button", { name: "关闭导出", exact: true }).click();
     await page.locator("#file-input").setInputFiles(filepath);
-    await expect(page.locator("#message")).toContainText("保留为可整体编辑");
+    await expect(page.locator("#message")).toHaveText("已作为整图导入 SVG");
     expect((await savedBoard(page)).shapes[0].kind).toBe("svg-image");
   } finally {
     await browser.close();

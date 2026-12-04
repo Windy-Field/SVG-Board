@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="680" viewBox="0 0 960 680">
+  <title>微程序控制器工作流程</title>
+  <desc>操作码给出微程序入口，微地址寄存器为控制存储器提供读地址，微指令的控制字段发出微命令，下址字段和条件信号参与选择下一条微指令</desc>
+
+  <text x="480" y="54" text-anchor="middle" font-family="SimSun" font-size="32" font-weight="bold" fill="#242725">微程序控制器工作流程</text>
+
+  <!-- 主链沿纸面中线布置，寄存器只画字段边界 -->
+  <g fill="none" stroke="#262a28" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M390 146 V217 M385 210 L390 217 L395 210"/>
+    <path d="M480 273 V313 M475 306 L480 313 L485 306"/>
+    <path d="M480 357 V398 M475 391 L480 398 L485 391"/>
+    <path d="M480 466 V507 M475 500 L480 507 L485 500"/>
+  </g>
+
+  <g font-family="Microsoft YaHei" font-size="15" fill="#424743">
+    <text x="406" y="185">操作码译码</text>
+    <text x="497" y="297">微地址</text>
+    <text x="497" y="382">读地址</text>
+    <text x="497" y="491">读出的微指令</text>
+  </g>
+
+  <g>
+    <rect x="300" y="100" width="360" height="46" fill="#ffffff" stroke="#262a28" stroke-width="1.8"/>
+    <path d="M480 100 V146" fill="none" stroke="#262a28" stroke-width="1.4"/>
+    <text x="124" y="130" font-family="Microsoft YaHei" font-size="20" fill="#262a28">指令寄存器</text>
+    <g font-family="Microsoft YaHei" font-size="20" text-anchor="middle" fill="#262a28">
+      <text x="390" y="130">操作码</text>
+      <text x="570" y="130">地址码</text>
+    </g>
+  </g>
+
+  <g>
+    <rect x="300" y="217" width="360" height="56" fill="#ffffff" stroke="#262a28" stroke-width="1.8"/>
+    <text x="480" y="252" text-anchor="middle" font-family="Microsoft YaHei" font-size="22" fill="#262a28">微地址形成部件</text>
+  </g>
+
+  <!-- 页边注解释没有转移时的常见地址选择，不占用主链空间 -->
+  <g font-family="KaiTi" font-size="18" fill="#424743">
+    <text x="104" y="237">顺序执行时</text>
+    <text x="104" y="261">微地址通常加一</text>
+    <path d="M242 254 Q255 251 266 244 L286 244" fill="none" stroke="#737b73" stroke-width="1.2" stroke-linecap="round"/>
+  </g>
+
+  <g>
+    <rect x="350" y="313" width="260" height="44" fill="#ffffff" stroke="#262a28" stroke-width="1.8"/>
+    <text x="480" y="341" text-anchor="middle" font-family="Microsoft YaHei" font-size="22" fill="#262a28">微地址寄存器</text>
+  </g>
+
+  <!-- 存储器用双竖线与上下两个寄存器区分 -->
+  <g>
+    <rect x="300" y="398" width="360" height="68" fill="#f5f6f3" stroke="#262a28" stroke-width="1.8"/>
+    <path d="M309 398 V466 M651 398 V466" fill="none" stroke="#262a28" stroke-width="1.2"/>
+    <text x="480" y="440" text-anchor="middle" font-family="Microsoft YaHei" font-size="23" fill="#262a28">控制存储器</text>
+  </g>
+
+  <g>
+    <rect x="300" y="507" width="360" height="56" fill="#ffffff" stroke="#262a28" stroke-width="1.8"/>
+    <path d="M480 507 V563" fill="none" stroke="#262a28" stroke-width="1.4"/>
+    <text x="104" y="541" font-family="Microsoft YaHei" font-size="20" fill="#262a28">微指令寄存器</text>
+    <g font-family="Microsoft YaHei" font-size="20" text-anchor="middle" fill="#262a28">
+      <text x="390" y="541">控制字段</text>
+      <text x="570" y="541">下址字段</text>
+    </g>
+  </g>
+
+  <!-- 多根引出线表示控制字段可同时发出多个微命令 -->
+  <g fill="none" stroke="#262a28" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M390 563 V586 H344 V614 M339 607 L344 614 L349 607"/>
+    <path d="M390 586 V614 M385 607 L390 614 L395 607"/>
+    <path d="M390 586 H436 V614 M431 607 L436 614 L441 607"/>
+  </g>
+  <text x="390" y="642" text-anchor="middle" font-family="Microsoft YaHei" font-size="18" fill="#262a28">微命令送往数据通路</text>
+  <text x="390" y="664" text-anchor="middle" font-family="KaiTi" font-size="16" fill="#424743">寄存器读写、运算和总线控制</text>
+
+  <!-- 反馈绕过控制存储器，条件信号从另一端口进入，以免两条线混在一起 -->
+  <path d="M570 563 V590 H856 V234 H660 M668 229 L660 234 L668 239" fill="none" stroke="#93452e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M758 298 V254 H660 M667 250 L660 254 L667 259" fill="none" stroke="#262a28" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="KaiTi" font-size="18" text-anchor="middle" fill="#424743">
+    <text x="758" y="321">条件信号</text>
+    <text x="758" y="343">例如零标志</text>
+  </g>
+  <text x="740" y="571" text-anchor="middle" font-family="KaiTi" font-size="19" fill="#93452e">下址反馈</text>
+  <path d="M707 576 Q735 572 773 575" fill="none" stroke="#93452e" stroke-width="1.2" stroke-linecap="round"/>
+</svg>

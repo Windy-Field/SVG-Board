@@ -3,14 +3,75 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#f5f6f8" />
+    <meta name="theme-color" content="#f3f5fa" />
     <meta name="description" content="SVG-Board 本地矢量绘图与动态几何编辑器" />
     <meta name="author" content="Octorange/Windy-Field" />
     <title>SVG-Board</title>
+    <style>
+      /* 入口引导页参数集中在文件顶部维护 */
+      :root {
+        --entry-bg: #f3f5fa;
+        --entry-card: #ffffff;
+        --entry-rule: #dde3ee;
+        --entry-ink: #1e293b;
+        --entry-muted: #5b677d;
+        --entry-accent: #2563eb;
+        --entry-radius: 14px;
+        --entry-pad: 28px;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: 20px;
+        font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+        color: var(--entry-ink);
+        background:
+          radial-gradient(ellipse 46% 38% at 20% 20%, rgba(37, 99, 235, 0.1), transparent 70%),
+          radial-gradient(ellipse 42% 36% at 82% 78%, rgba(14, 165, 233, 0.08), transparent 70%),
+          var(--entry-bg);
+      }
+
+      .entry-card {
+        width: min(420px, 100%);
+        padding: var(--entry-pad);
+        border: 1px solid var(--entry-rule);
+        border-radius: var(--entry-radius);
+        background: var(--entry-card);
+        box-shadow: 0 14px 36px rgba(15, 23, 42, 0.08);
+      }
+
+      .entry-title {
+        margin: 0 0 10px;
+        font-size: 20px;
+        font-weight: 700;
+        color: var(--entry-accent);
+      }
+
+      .entry-card p {
+        margin: 0;
+        line-height: 1.7;
+        font-size: 14px;
+        color: var(--entry-muted);
+      }
+
+      .entry-card p + p {
+        margin-top: 8px;
+      }
+    </style>
   </head>
   <body>
-    <p>正在打开 SVG-Board</p>
-    <p>本地首次使用请先运行 npm ci 和 npm run build</p>
+    <main class="entry-card">
+      <h1 class="entry-title">SVG-Board</h1>
+      <p>正在打开本地矢量工作台</p>
+      <p>本地首次使用请先运行 npm ci 和 npm run build</p>
+    </main>
     <script>
       // 开发服务固定入口，运行时与网页使用同一地址
       const DEVELOPMENT_URL = "http://127.0.0.1:5173";

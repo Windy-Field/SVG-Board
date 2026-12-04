@@ -1,6 +1,6 @@
 import { Point } from "fabric";
 import type { Canvas, FabricObject } from "fabric";
-import type { Bounds, Point as BoardPoint, Shape } from "../core/types";
+import type { Bounds, PathNode, Point as BoardPoint, Shape } from "../core/types";
 import { getRotatedBounds, isLine } from "../core/model";
 import { getLinePoints } from "../geometry/geometry";
 import type { OutlineEdge } from "../geometry/outlines";
@@ -35,6 +35,9 @@ export class CanvasFeedback {
   private polygonVertices: BoardPoint[] = [];
   private polygonNext: BoardPoint | null = null;
   private polygonClosing = false;
+  private penNodes: PathNode[] = [];
+  private penNext: BoardPoint | null = null;
+  private penClosing = false;
   private constructionEdges: OutlineEdge[] = [];
   private hoveredEdge: OutlineEdge | undefined;
 
@@ -69,6 +72,14 @@ export class CanvasFeedback {
     this.polygonVertices = vertices;
     this.polygonNext = next;
     this.polygonClosing = closing;
+    this.canvas.requestRenderAll();
+  }
+
+  /** 更新钢笔路径已确认的节点、控制柄和待落点虚线预览 */
+  setPenPreview(nodes: PathNode[], next: BoardPoint | null, closing: boolean): void {
+    this.penNodes = nodes;
+    this.penNext = next;
+    this.penClosing = closing;
     this.canvas.requestRenderAll();
   }
 
@@ -126,6 +137,69 @@ export class CanvasFeedback {
       context.fill();
     } else {
       context.stroke();
+    }
+    context.restore();
+  }
+
+  /** 绘制钢笔草稿的贝塞尔线段、锚点与控制柄，闭合时填实起点提示 */
+  private drawPen(context: CanvasRenderingContext2D): void {
+    if (this.penNodes.length === 0) {
+      return;
+    }
+    context.save();
+    context.strokeStyle = HOVER_COLOR;
+    context.fillStyle = HOVER_COLOR;
+    context.lineWidth = OUTLINE_WIDTH;
+    const firstAnchor = this.screenPoint(this.penNodes[0]);
+    if (this.penNodes.length > 1) {
+      context.beginPath();
+      context.moveTo(firstAnchor.x, firstAnchor.y);
+      for (let index = 1; index < this.penNodes.length; index = index + 1) {
+        const previous = this.penNodes[index - 1];
+        const current = this.penNodes[index];
+        const c1 = this.screenPoint({ x: previous.outX, y: previous.outY });
+        const c2 = this.screenPoint({ x: current.inX, y: current.inY });
+        const end = this.screenPoint(current);
+        context.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y);
+      }
+      context.stroke();
+    }
+    const last = this.penNodes[this.penNodes.length - 1];
+    const lastAnchor = this.screenPoint(last);
+    const lastOut = this.screenPoint({ x: last.outX, y: last.outY });
+    const lastIn = this.screenPoint({ x: last.inX, y: last.inY });
+    // 当前正在拖出的控制柄用细线和空心圆点显示
+    if (Math.hypot(lastOut.x - lastAnchor.x, lastOut.y - lastAnchor.y) > 2) {
+      context.beginPath();
+      context.moveTo(lastIn.x, lastIn.y);
+      context.lineTo(lastOut.x, lastOut.y);
+      context.stroke();
+      context.beginPath();
+      context.arc(lastIn.x, lastIn.y, 3, 0, Math.PI * 2);
+      context.arc(lastOut.x, lastOut.y, 3, 0, Math.PI * 2);
+      context.fill();
+    }
+    if (this.penNext !== null) {
+      const next = this.screenPoint(this.penNext);
+      context.setLineDash(POLYGON_PREVIEW_DASH);
+      context.beginPath();
+      context.moveTo(lastAnchor.x, lastAnchor.y);
+      context.bezierCurveTo(lastOut.x, lastOut.y, next.x, next.y, next.x, next.y);
+      context.stroke();
+      context.setLineDash([]);
+    }
+    for (let index = 0; index < this.penNodes.length; index = index + 1) {
+      const anchor = this.screenPoint(this.penNodes[index]);
+      context.beginPath();
+      context.arc(anchor.x, anchor.y, POLYGON_START_RADIUS, 0, Math.PI * 2);
+      if (index === 0 && this.penClosing) {
+        context.fill();
+      } else {
+        context.fillStyle = LOCK_BACKGROUND;
+        context.fill();
+        context.stroke();
+        context.fillStyle = HOVER_COLOR;
+      }
     }
     context.restore();
   }
@@ -194,6 +268,7 @@ export class CanvasFeedback {
   private draw(event: { ctx: CanvasRenderingContext2D }): void {
     this.drawLocks(event.ctx);
     this.drawPolygon(event.ctx);
+    this.drawPen(event.ctx);
     this.drawConstructionEdges(event.ctx);
     if (this.marquee !== null) {
       const bounds = this.marquee;

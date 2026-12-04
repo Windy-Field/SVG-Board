@@ -1,0 +1,114 @@
+:root {
+  /* 组件库的桌面宽度，窄屏由可用空间限制 */
+  --component-picker-width: 268px;
+  /* 图形选项的最小宽高，宽度也用于自动换列 */
+  --component-tile-width: 52px;
+  --component-tile-height: 52px;
+  /* 预览图标边长与分类行的最小高度 */
+  --component-icon-size: 20px;
+  --component-category-height: 36px;
+}
+
+.tools #component-picker-button[aria-expanded="true"] {
+  background: var(--color-selected);
+  color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.component-picker {
+  position: fixed;
+  inset: auto;
+  width: var(--component-picker-width);
+  margin: 0;
+  padding: var(--space-sm);
+  overflow: auto;
+  color: var(--color-ink);
+  background: var(--color-paper);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-md);
+}
+
+.component-picker details + details {
+  border-top: 1px solid var(--color-rule-soft);
+}
+
+.component-picker summary {
+  min-height: var(--component-category-height);
+  padding: var(--space-sm);
+  font-size: var(--text-md);
+  cursor: pointer;
+}
+
+.component-picker details[open] > summary {
+  color: var(--color-accent);
+}
+
+.component-picker summary:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-control);
+}
+
+.component-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--component-tile-width)), 1fr));
+  gap: var(--compact-gap);
+  padding: 0 var(--space-xs) var(--space-sm);
+}
+
+.component-grid button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-2xs);
+  min-height: var(--component-tile-height);
+  padding: var(--space-xs);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.component-grid svg {
+  width: var(--component-icon-size);
+  height: var(--component-icon-size);
+}
+
+.component-list {
+  display: grid;
+  gap: var(--compact-gap);
+  padding: 0 var(--space-xs) var(--space-sm);
+}
+
+.component-list p {
+  margin: var(--space-xs);
+  color: var(--color-ink-secondary);
+  font-size: var(--text-sm);
+}
+
+.component-import {
+  display: grid;
+  gap: var(--compact-gap);
+  padding: 0 var(--space-xs) var(--space-sm);
+}
+
+.component-import button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  font-size: var(--text-sm);
+  white-space: normal;
+}
+
+.component-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--compact-gap);
+}
+
+.component-row [data-insert-symbol] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}

@@ -4,13 +4,19 @@ import { createDocument, createShape, GRID_SIZE, MAX_NAME_LENGTH } from "../../s
 import { parseDocument } from "../../src/storage/document";
 import { createFlowTemplate } from "../../src/objects/templates";
 import type { BoardDocument, Point } from "../../src/core/types";
-import { selectArchive, testArtifact } from "./helpers";
+import { selectArchive, testArtifact, useDownloadSave } from "./helpers";
 import { constructShape } from "../../src/core/commands";
 
 // 浏览器通道由运行环境指定，Windows 可使用 msedge
 const CHANNEL = process.env.PLAYWRIGHT_CHANNEL;
 // 显式开启后更新 README 截图，普通测试只写入测试输出目录
 const UPDATE_SCREENSHOTS = process.env.UPDATE_SCREENSHOTS === "true";
+// README 截图使用的浏览器尺寸、存档名称和输出文件
+const WORKSPACE_SCREENSHOT_SIZE = { width: 1440, height: 900 };
+const MICROPROGRAM_NAME = "微程序控制器工作流程";
+const WORKSPACE_SCREENSHOT_NAME = "workspace-flowchart.png";
+// 允许画布布局和文字边界取整造成少量像素偏差
+const SCREENSHOT_CENTER_TOLERANCE = 4;
 
 /** 使用独立浏览器运行一次工作台操作，页面异常同样视为失败 */
 async function runBrowser(check: (page: Page) => Promise<void>): Promise<void> {
@@ -123,7 +129,15 @@ async function checkToolbar(page: Page): Promise<void> {
     "文字"
   ]);
   const constructions = await page.locator(".geometry-tools button").evaluateAll(readToolNames);
-  expect(constructions).toEqual(["两点直线", "交点", "中点", "平行线", "垂线", "角平分线"]);
+  expect(constructions).toEqual([
+    "两点直线",
+    "交点",
+    "中点",
+    "平行线",
+    "垂线",
+    "角平分线",
+    "对称轴"
+  ]);
   const bisectorButton = page.getByRole("button", { name: "角平分线", exact: true });
   const bisectorIcon = bisectorButton.locator('svg[data-geometry-icon="bisector"]');
   await expect(bisectorIcon).toBeVisible();
@@ -306,7 +320,7 @@ async function checkArchives(page: Page): Promise<void> {
   document.name = "第一份";
   await openBoard(page, document);
   await page.getByRole("button", { name: "新建画板", exact: true }).click();
-  await expect(page.locator("#archive-options [role=option]")).toHaveCount(4);
+  await expect(page.locator("#archive-options [role=option]")).toHaveCount(5);
   const name = page.getByRole("textbox", { name: "作品名称", exact: true });
   await name.fill("第二份");
   await name.press("Tab");
@@ -316,17 +330,17 @@ async function checkArchives(page: Page): Promise<void> {
   await page.getByRole("button", { name: "删除当前存档", exact: true }).click();
   await expect(page.locator("#delete-dialog")).toBeVisible();
   await page.locator("#delete-dialog").getByRole("button", { name: "取消", exact: true }).click();
-  await expect(page.locator("#archive-options [role=option]")).toHaveCount(4);
+  await expect(page.locator("#archive-options [role=option]")).toHaveCount(5);
   await page.getByRole("button", { name: "删除当前存档", exact: true }).click();
   await page
     .locator("#delete-dialog")
     .getByRole("button", { name: "删除存档", exact: true })
     .click();
-  await expect(page.locator("#archive-options [role=option]")).toHaveCount(3);
+  await expect(page.locator("#archive-options [role=option]")).toHaveCount(4);
   await expect(name).toHaveValue("第二份");
   await page.reload();
   await expect(name).toHaveValue("第二份");
-  await expect(page.locator("#archive-options [role=option]")).toHaveCount(3);
+  await expect(page.locator("#archive-options [role=option]")).toHaveCount(4);
 }
 
 /** 验证新增多边形模式、连续绘制和曲线控制点保存 */
@@ -560,11 +574,11 @@ async function checkBend(page: Page): Promise<void> {
 /** 验证重复空白存档、内置作品和删除按钮悬停状态 */
 async function checkArchiveDuplicates(page: Page): Promise<void> {
   await openBoard(page, createDocument());
-  await expect(page.locator("#archive-options [role=option]")).toHaveCount(3);
+  await expect(page.locator("#archive-options [role=option]")).toHaveCount(4);
   await expect(page.getByRole("heading", { name: "参考示例", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "新建画板", exact: true }).click();
   await page.getByRole("button", { name: "新建画板", exact: true }).click();
-  await expect(page.locator("#archive-options [role=option]")).toHaveCount(3);
+  await expect(page.locator("#archive-options [role=option]")).toHaveCount(4);
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", /^data:image\/svg\+xml,/);
   const statusBox = await page.locator("#save-status").boundingBox();
   if (statusBox === null) {
@@ -639,17 +653,47 @@ async function checkDrawingSizes(page: Page): Promise<void> {
   expect(text.shapes[1].fontSize).toBeGreaterThan(40);
 }
 
-/** 保存空白工作台截图供 README 使用，截图不包含选区或对话框 */
+/** 从存档打开 README 示例，验证图形可编辑且完整居中后再截图 */
 async function checkWorkspaceScreenshot(page: Page): Promise<void> {
+  await page.setViewportSize(WORKSPACE_SCREENSHOT_SIZE);
   await openBoard(page, createDocument());
   await page.locator("#snap-button").click();
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(page.locator("#object-count")).toHaveText("0 个对象");
-  let path = testArtifact("workspace-empty.png");
-  if (UPDATE_SCREENSHOTS) {
-    path = "docs/images/workspace-empty.png";
+  await page.locator("#grid-button").click();
+  await page.locator("#axes-button").click();
+  await selectArchive(page, MICROPROGRAM_NAME);
+  const title = page.locator("#document-name");
+  await expect(title).toHaveValue(MICROPROGRAM_NAME);
+  await page.getByRole("button", { name: "适应画布", exact: true }).click();
+  await page.mouse.move(0, 0);
+  await expect(page.locator("#message")).toBeHidden();
+  await expect(page.locator("#selection-count")).toHaveText("");
+
+  const document = await saved(page);
+  expect(document.shapes.length).toBeGreaterThan(30);
+  for (const shape of document.shapes) {
+    expect(shape.kind).not.toBe("svg-image");
   }
-  await page.screenshot({ path: path });
+  const bounds = document.contentBounds;
+  const canvas = await page.locator("#canvas-host").boundingBox();
+  if (bounds === undefined || canvas === null) {
+    throw new Error("没有读取到示例和画布的边界");
+  }
+  const center = await screen(page, {
+    x: bounds.x + bounds.width / 2,
+    y: bounds.y + bounds.height / 2
+  });
+  expect(Math.abs(center.x - canvas.x - canvas.width / 2)).toBeLessThan(
+    SCREENSHOT_CENTER_TOLERANCE
+  );
+  expect(Math.abs(center.y - canvas.y - canvas.height / 2)).toBeLessThan(
+    SCREENSHOT_CENTER_TOLERANCE
+  );
+
+  let path = testArtifact(WORKSPACE_SCREENSHOT_NAME);
+  if (UPDATE_SCREENSHOTS) {
+    path = "docs/images/" + WORKSPACE_SCREENSHOT_NAME;
+  }
+  await page.screenshot({ path: path, animations: "disabled" });
 }
 
 /** 默认吸附开启时，新建与调整线条端点都优先停在线与边框交点 */
@@ -698,9 +742,46 @@ async function checkLegacyDuplicates(page: Page): Promise<void> {
   }
   await page.addInitScript(seedLegacy, JSON.stringify(archives));
   await page.goto("http://127.0.0.1:5173/");
-  await expect(page.locator("#archive-options [role=option]")).toHaveCount(2);
+  await expect(page.locator("#archive-options [role=option]")).toHaveCount(3);
   await expect(page.locator("#archive-select")).toHaveAttribute("data-value", "first");
   await expect(page.locator('[data-archive-value="edited"]')).toHaveCount(1);
+}
+
+/** 已初始化的浏览器也能收到流程图，删除后刷新不会重新添加 */
+async function testMicroprogramArchive(): Promise<void> {
+  await runBrowser(checkMicroprogramArchive);
+}
+
+/** 模拟只有自己存档的浏览器，再从下拉列表打开新示例 */
+async function checkMicroprogramArchive(page: Page): Promise<void> {
+  const document = createDocument();
+  document.name = "上次的作品";
+  const archives = [{ id: "previous", document: document }];
+  /** 只在首次进入页面时写入旧版存档和初始化标记 */
+  function seedExisting(text: string): void {
+    if (sessionStorage.getItem("existing-archive-test") !== null) {
+      return;
+    }
+    sessionStorage.setItem("existing-archive-test", "true");
+    localStorage.setItem("svg-board-archives-v1", text);
+    localStorage.setItem("svg-board-active-archive", "previous");
+    localStorage.setItem("svg-board-builtin-archives-v1", "true");
+  }
+  await page.addInitScript(seedExisting, JSON.stringify(archives));
+  await page.goto("http://127.0.0.1:5173/editor.html");
+  const archiveOptions = page.locator("#archive-options [role=option]");
+  const title = page.getByRole("textbox", { name: "作品名称" });
+  await expect(archiveOptions).toHaveCount(2);
+  await expect(title).toHaveValue("上次的作品");
+  await page.reload();
+  await expect(archiveOptions).toHaveCount(2);
+  await selectArchive(page, MICROPROGRAM_NAME);
+  await expect(title).toHaveValue(MICROPROGRAM_NAME);
+  await page.getByRole("button", { name: "删除当前存档", exact: true }).click();
+  await page.getByRole("button", { name: "删除存档", exact: true }).click();
+  await page.reload();
+  await expect(archiveOptions).toHaveCount(1);
+  await expect(title).toHaveValue("上次的作品");
 }
 
 /** 验证线段与圆的两次点击放置，几何点和两点直线保留依赖 */
@@ -872,15 +953,12 @@ async function checkHeaderAndExport(page: Page): Promise<void> {
     ];
   }
   expect(await page.evaluate(interfaceStyles)).toEqual(["18px", "center", "none", "text"]);
-  let downloads = 0;
-  /** 记录下载次数，保存按钮只写入本地存档 */
-  function recordDownload(): void {
-    downloads = downloads + 1;
-  }
-  page.on("download", recordDownload);
+  await useDownloadSave(page);
+  const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "保存项目", exact: true }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("未命名画板.svgboard.json");
   await saved(page);
-  expect(downloads).toBe(0);
   await page.getByRole("button", { name: "导出", exact: true }).click();
   await expect(page.locator("#export-dialog input")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "导出项目", exact: true })).toBeVisible();
@@ -1125,6 +1203,7 @@ async function checkHoldPan(page: Page): Promise<void> {
   await page.mouse.move(center.x + 70, center.y + 30, { steps: 8 });
   await page.mouse.up();
   expect(Number(await canvas.getAttribute("data-view-x"))).toBeCloseTo(before + 70, 2);
+  await useDownloadSave(page);
   await page.getByRole("button", { name: "保存项目", exact: true }).click();
   const panned = await saved(page);
   expect(panned.shapes[0].x).toBe(300);
@@ -1356,6 +1435,7 @@ async function checkConstructionLocks(page: Page): Promise<void> {
   await expect(page.getByRole("spinbutton", { name: "旋转角度", exact: true })).toBeDisabled();
   const middle = await screen(page, { x: 700, y: 400 });
   await drag(page, middle, { x: middle.x + 40, y: middle.y + 20 });
+  await useDownloadSave(page);
   await page.getByRole("button", { name: "保存项目", exact: true }).click();
   const fixed = await saved(page);
   expect(fixed.shapes[3].x).toBe(700);
@@ -1473,7 +1553,7 @@ async function testDrawingSizes(): Promise<void> {
   await runBrowser(checkDrawingSizes);
 }
 
-/** 检查空白工作台 */
+/** 检查流程图导入和工作台居中截图 */
 async function testWorkspaceScreenshot(): Promise<void> {
   await runBrowser(checkWorkspaceScreenshot);
 }
@@ -1594,14 +1674,17 @@ async function checkSaveFailure(page: Page): Promise<void> {
     sessionStorage.setItem("allow-save", "true");
   }
   await page.evaluate(allowSave);
+  await useDownloadSave(page);
   await page.keyboard.press("Control+s");
-  await expect(page.locator("#message")).toHaveText("已保存到此浏览器");
+  await expect(page.locator("#message")).toHaveText("已下载项目文件");
+  await saved(page);
   expect(await page.evaluate(leavingIsBlocked)).toBe(false);
   await selectArchive(page, "尚未保存的作品");
   const undo = page.getByRole("button", { name: "撤销", exact: true });
   await expect(undo).toBeEnabled();
   await undo.click();
-  await expect(page.locator("#message")).toHaveText("已撤销上一步");
+  await expect(page.locator("#message")).toBeHidden();
+  await expect(title).toHaveValue("未命名画板");
 }
 
 /** 检查离开事件是否被拦截，不需要真的关闭页面 */
@@ -1660,7 +1743,7 @@ async function checkBatchConstruction(page: Page): Promise<void> {
     .locator('[data-object-select="' + vertical.id + '"]')
     .click({ modifiers: ["Control"] });
   await intersect.click();
-  await expect(page.locator("#message")).toContainText("跳过 1 个已有或重合的交点");
+  await expect(page.locator("#message")).toHaveText("交点已存在");
   for (const point of [first, second]) {
     const row = page.locator('[data-object-select="' + point.id + '"]');
     await row.click({ modifiers: ["Control"] });
@@ -1699,6 +1782,7 @@ async function checkTextCancel(page: Page): Promise<void> {
   await page.locator("#text-value").fill("不保存的修改");
   await page.keyboard.press("Escape");
   await expect(page.locator("#text-dialog")).not.toBeVisible();
+  await useDownloadSave(page);
   await page.keyboard.press("Control+s");
   const unchanged = await saved(page);
   expect(unchanged.shapes).toHaveLength(1);
@@ -1865,7 +1949,126 @@ async function testToastMotion(): Promise<void> {
   await runBrowser(checkToastMotion);
 }
 
+/** 排序后不切换画板，刷新后下拉框仍按新顺序显示 */
+async function checkArchiveOrder(page: Page): Promise<void> {
+  const document = createDocument();
+  document.name = "排序测试";
+  await openBoard(page, document);
+  await expect(page.locator("#archive-options [role=option]")).toHaveCount(4);
+  const before = await page.locator("#archive-options [role=option]").allTextContents();
+  await page.getByRole("button", { name: "存档排序", exact: true }).click();
+  const up = page.getByRole("button", { name: "上移「排序测试」" });
+  await up.focus();
+  await page.keyboard.press("Enter");
+  const expected = before.slice();
+  const index = expected.indexOf("排序测试");
+  expect(index).toBeGreaterThan(0);
+  expected[index] = expected[index - 1];
+  expected[index - 1] = "排序测试";
+  await expect(page.locator("#archive-order-list li > span")).toHaveText(expected);
+  await page.getByRole("button", { name: "关闭存档排序" }).click();
+  await page.reload();
+  await expect(page.locator("#archive-options [role=option]")).toHaveText(expected);
+  await expect(page.locator("#document-name")).toHaveValue("排序测试");
+}
+
+/** 运行存档排序回归测试 */
+async function testArchiveOrder(): Promise<void> {
+  await runBrowser(checkArchiveOrder);
+}
+
+/** 用浏览器的真实可写文件验证首次保存、覆盖原文件和取消保存 */
+async function checkProjectFileSave(page: Page): Promise<void> {
+  await openBoard(page, createDocument());
+  /** 用浏览器私有文件代替系统选择窗口，文件写入仍走真实的 API */
+  async function installPicker(): Promise<void> {
+    const folder = await navigator.storage.getDirectory();
+    const handle = await folder.getFileHandle("project-test.json", { create: true });
+    /** 记录是否重复请求选择文件 */
+    async function pick(): Promise<FileSystemFileHandle> {
+      const count = Number(sessionStorage.getItem("project-picker-count") || "0");
+      sessionStorage.setItem("project-picker-count", String(count + 1));
+      return handle;
+    }
+    Object.defineProperty(window, "showSaveFilePicker", { value: pick, configurable: true });
+    /** 模拟从系统窗口打开刚写入的项目 */
+    async function open(): Promise<FileSystemFileHandle[]> {
+      return [handle];
+    }
+    Object.defineProperty(window, "showOpenFilePicker", { value: open, configurable: true });
+  }
+  /** 读取磁盘测试文件，而不是从画板或自动恢复存档取值 */
+  async function readWrittenProject(): Promise<string> {
+    const folder = await navigator.storage.getDirectory();
+    const handle = await folder.getFileHandle("project-test.json");
+    const file = await handle.getFile();
+    return file.text();
+  }
+  /** 返回系统保存窗口被调用的次数 */
+  function readPickerCount(): string | null {
+    return sessionStorage.getItem("project-picker-count");
+  }
+  await page.evaluate(installPicker);
+  const title = page.getByRole("textbox", { name: "作品名称" });
+  const save = page.getByRole("button", { name: "保存项目", exact: true });
+  await title.fill("磁盘初稿");
+  await title.press("Tab");
+  await save.click();
+  await expect(page.locator("#message")).toHaveText("已保存到本地文件");
+  expect(parseDocument(await page.evaluate(readWrittenProject)).name).toBe("磁盘初稿");
+  await page.getByRole("button", { name: "新建画板", exact: true }).click();
+  await page.getByRole("button", { name: "打开作品", exact: true }).click();
+  await expect(title).toHaveValue("磁盘初稿");
+  await title.fill("磁盘修订稿");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("#message")).toHaveText("已保存到本地文件");
+  expect(parseDocument(await page.evaluate(readWrittenProject)).name).toBe("磁盘修订稿");
+  expect(await page.evaluate(readPickerCount)).toBe("1");
+
+  /** 模拟用户关闭系统窗口，不应写文件或报告保存成功 */
+  function cancelPicker(): void {
+    /** 让文件选择器按浏览器的取消方式结束 */
+    async function cancel(): Promise<never> {
+      throw new DOMException("已取消", "AbortError");
+    }
+    Object.defineProperty(window, "showSaveFilePicker", { value: cancel, configurable: true });
+  }
+  await page.getByRole("button", { name: "新建画板", exact: true }).click();
+  await expect(page.locator("#message")).toBeHidden();
+  await page.evaluate(cancelPicker);
+  await save.click();
+  await expect(page.locator("#message")).toBeHidden();
+  expect(parseDocument(await page.evaluate(readWrittenProject)).name).toBe("磁盘修订稿");
+}
+
+/** 运行本地项目文件的写入和覆盖测试 */
+async function testProjectFileSave(): Promise<void> {
+  await runBrowser(checkProjectFileSave);
+}
+
+/** 删除提示只报告删除数量，撤销和重做不再弹出提示 */
+async function checkDeleteToast(page: Page): Promise<void> {
+  const document = createDocument();
+  document.shapes.push(createShape("rect", { x: 200, y: 200 }));
+  await openBoard(page, document);
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await expect(page.locator("#message")).toHaveText("已删除一个对象");
+  await page.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(page.locator("#object-count")).toHaveText("1 个对象");
+  await expect(page.locator("#message")).toBeHidden();
+  await page.getByRole("button", { name: "重做", exact: true }).click();
+  await expect(page.locator("#object-count")).toHaveText("0 个对象");
+  await expect(page.locator("#message")).toBeHidden();
+}
+
+/** 运行删除与历史操作的提示测试 */
+async function testDeleteToast(): Promise<void> {
+  await runBrowser(checkDeleteToast);
+}
+
 test("提示停留两秒，新提示重新计时并支持减少动态效果", testToastMotion);
+test("删除只提示数量，撤销与重做不弹窗", testDeleteToast);
 test("侧栏开合不闪白且切换标题不移位", testSidebarStability);
 test("保存失败保留当前画板与撤销记录", testSaveFailure);
 test("未保存重载时显示浏览器确认，保存后不再拦截", testLeaveWarning);
@@ -1873,10 +2076,12 @@ test("多选求交去重并一次撤销批量垂线", testBatchConstruction);
 test("取消文字编辑不拆标签且长标签可保存", testTextCancel);
 test("PNG 导出显示进度并可在失败后重试", testExportFeedback);
 test("工具图标对齐与纵向文本编辑", testToolbar);
-test("参考线可拖动且箭头端点吸附网格", testLines);
+test("示例连线可拖动且箭头端点吸附网格", testLines);
 test("Ctrl 多选取消与右键框选", testSelection);
 test("只读模式覆盖鼠标属性和快捷键", testReadOnly);
 test("存档新建切换与删除确认", testArchives);
+test("存档排序保留当前画板并持久保存", testArchiveOrder);
+test("首次保存项目文件并从打开的原文件继续写入", testProjectFileSave);
 test("只读箭头端点不可修改", testReadOnlyLine);
 test("多边形模式与贝塞尔控制点保存", testShapes);
 test("多边形实时预览并点回起点闭合", testPolygonPreview);
@@ -1886,7 +2091,8 @@ test("折线中段调整与撤销", testBend);
 test("存档去重标题单行与删除悬停颜色", testArchiveDuplicates);
 test("重叠轮换与点名移动隐藏", testOverlapsAndPointLabels);
 test("拖动决定尺寸且矩形圆角保存", testDrawingSizes);
-test("空白工作台截图", testWorkspaceScreenshot);
+test("微程序流程图居中截图", testWorkspaceScreenshot);
+test("旧浏览器存档补入微程序流程图且不会重复添加", testMicroprogramArchive);
 test("默认吸附与线条端点交点优先", testEndpointIntersections);
 test("旧存档合并重复并保留编辑副本", testLegacyDuplicates);
 test("点击放置线圆与两点直线", testClickPlacement);

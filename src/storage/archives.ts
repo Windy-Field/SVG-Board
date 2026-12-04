@@ -13,6 +13,8 @@ const ACTIVE_KEY = "svg-board-active-archive";
 const ARCHIVE_LIMIT = 40;
 // 内置存档的首次写入标记
 const SEEDED_KEY = "svg-board-builtin-archives-v1";
+// 流程图独立标记，让已初始化的浏览器也能收到这份新存档
+const MICROPROGRAM_SEEDED_KEY = "svg-board-microprogram-archive-v1";
 
 /** 一个本地存档有独立编号，重命名作品不会改变存档身份 */
 export interface Archive {
@@ -72,11 +74,41 @@ export class Archives {
     localStorage.setItem(SEEDED_KEY, "true");
   }
 
-  /** 创建存档并设为当前作品，返回独立副本给画布使用 */
-  create(document: BoardDocument): BoardDocument {
+  /** 首次补入流程图，不切换当前作品，也不恢复用户主动删除的示例 */
+  async seedMicroprogram(load: () => Promise<BoardDocument>): Promise<boolean> {
+    if (localStorage.getItem(MICROPROGRAM_SEEDED_KEY) !== null) {
+      return false;
+    }
+    if (this.items.length >= ARCHIVE_LIMIT) {
+      return false;
+    }
+    const imported = await load();
+    const document = parseDocument(JSON.stringify(imported));
+    if (this.items.length >= ARCHIVE_LIMIT) {
+      return false;
+    }
     const key = archiveContent(document);
     for (const item of this.items) {
       if (archiveContent(item.document) === key) {
+        localStorage.setItem(MICROPROGRAM_SEEDED_KEY, "true");
+        return false;
+      }
+    }
+    const items = this.items.slice();
+    items.unshift({ id: crypto.randomUUID(), document: document });
+    this.persist(items, this.active);
+    localStorage.setItem(MICROPROGRAM_SEEDED_KEY, "true");
+    return true;
+  }
+
+  /** 创建存档并设为当前作品，返回独立副本给画布使用 */
+  create(document: BoardDocument, fileIds?: ReadonlySet<string>): BoardDocument {
+    const key = archiveContent(document);
+    for (const item of this.items) {
+      if (
+        (fileIds === undefined || !fileIds.has(item.id)) &&
+        archiveContent(item.document) === key
+      ) {
         return this.open(item.id);
       }
     }
@@ -91,23 +123,28 @@ export class Archives {
   }
 
   /** 保存当前存档，首次保存时为作品创建编号 */
-  save(document: BoardDocument): void {
+  save(document: BoardDocument, fileIds?: ReadonlySet<string>): void {
     const item = this.find(this.active);
     if (item === undefined) {
-      this.create(document);
+      this.create(document, fileIds);
       return;
     }
     const items = this.items.slice();
     const index = items.indexOf(item);
     items[index] = { id: item.id, document: structuredClone(document) };
-    this.replaceDuplicates(items, this.active);
+    this.replaceDuplicates(items, this.active, fileIds);
   }
 
   /** 保留第一份相同内容，当前作品若重复则转到保留的存档 */
-  private replaceDuplicates(items: Archive[], active: string): void {
+  private replaceDuplicates(items: Archive[], active: string, fileIds?: ReadonlySet<string>): void {
     const unique: Archive[] = [];
     const keys = new Map<string, string>();
     for (const item of items) {
+      // 内容相同的磁盘文件可能是两份独立作品，不能合并它们的保存入口
+      if (fileIds !== undefined && fileIds.has(item.id)) {
+        unique.push(item);
+        continue;
+      }
       const key = archiveContent(item.document);
       const existing = keys.get(key);
       if (existing === undefined) {
@@ -164,6 +201,24 @@ export class Archives {
       }
     }
     return undefined;
+  }
+
+  /** 将指定存档上移或下移一位，保持当前作品不变 */
+  move(id: string, direction: -1 | 1): boolean {
+    const item = this.find(id);
+    if (item === undefined) {
+      return false;
+    }
+    const index = this.items.indexOf(item);
+    const destination = index + direction;
+    if (destination < 0 || destination >= this.items.length) {
+      return false;
+    }
+    const items = this.items.slice();
+    items[index] = items[destination];
+    items[destination] = item;
+    this.persist(items, this.active);
+    return true;
   }
 
   /** 两个存储键都写入后才更新内存，列表写入失败时恢复原编号 */

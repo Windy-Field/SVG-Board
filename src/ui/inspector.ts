@@ -12,10 +12,27 @@ import {
   MAX_FONT_SIZE
 } from "../core/model";
 import { commandButton, getElement, refreshIcons } from "./ui";
-import type { BoardDocument, Shape } from "../core/types";
+import type {
+  ArrowHeadKind,
+  BoardDocument,
+  LineCapStyle,
+  LineJoinStyle,
+  Shape,
+  SvgAnimationKind
+} from "../core/types";
 import { fontOptions } from "./fonts";
 import { MAX_CORNER_RADIUS, MAX_POINT_RADIUS, MIN_POINT_RADIUS, DEFAULT_FILL } from "../core/model";
-import { MAX_NAME_LENGTH, MAX_ROTATION, MAX_STROKE_WIDTH } from "../core/model";
+import {
+  MAX_NAME_LENGTH,
+  MAX_ROTATION,
+  MAX_STROKE_WIDTH,
+  MAX_SHADOW_BLUR,
+  MAX_SHADOW_OFFSET,
+  MIN_ANIMATION_DURATION,
+  MAX_ANIMATION_DURATION,
+  DEFAULT_ANIMATION_DURATION
+} from "../core/model";
+import { createCleanSvg } from "../storage/svg-snippets";
 import {
   isConstructionLine,
   setConstructionLength,
@@ -30,6 +47,11 @@ import { readDomainMaximum, readDomainMinimum } from "../math/domain";
 // 滑块每次移动的透明度比例和线宽单位
 const OPACITY_STEP = 0.01;
 const STROKE_WIDTH_STEP = 0.1;
+// 默认渐变终色与阴影颜色
+const DEFAULT_GRADIENT_END = "#cbd5e1";
+const DEFAULT_SHADOW_COLOR = "#0f172a";
+const DEFAULT_SHADOW_BLUR = 8;
+const DEFAULT_SHADOW_OFFSET = 4;
 
 /** 校验属性控件并更新作品，返回是否需要提交修改 */
 export function applyProperty(
@@ -111,6 +133,35 @@ export function applyProperty(
     shape.stroke = control.value;
   } else if (property === "fill") {
     shape.fill = control.value;
+  } else if (property === "gradientKind") {
+    if (
+      shape.gradient !== undefined &&
+      (control.value === "linear" || control.value === "radial")
+    ) {
+      shape.gradient.kind = control.value;
+    }
+  } else if (property === "gradientStart") {
+    if (shape.gradient !== undefined && /^#[0-9a-f]{6}$/i.test(control.value)) {
+      shape.gradient.startColor = control.value;
+    }
+  } else if (property === "gradientEnd") {
+    if (shape.gradient !== undefined && /^#[0-9a-f]{6}$/i.test(control.value)) {
+      shape.gradient.endColor = control.value;
+    }
+  } else if (property === "shadowColor") {
+    if (shape.shadow !== undefined && /^#[0-9a-f]{6}$/i.test(control.value)) {
+      shape.shadow.color = control.value;
+    }
+  } else if (property === "lineCap") {
+    shape.lineCap = readCapValue(control.value);
+  } else if (property === "lineJoin") {
+    shape.lineJoin = readJoinValue(control.value);
+  } else if (property === "startHead") {
+    shape.startHead = readHeadValue(control.value);
+  } else if (property === "endHead") {
+    shape.endHead = readHeadValue(control.value);
+  } else if (property === "svgAnimation") {
+    shape.svgAnimation = readAnimationValue(control.value);
   } else if (property === "fontFamily") {
     shape.fontFamily = control.value;
   } else if (property === "textAlign") {
@@ -119,6 +170,44 @@ export function applyProperty(
     return false;
   }
   return true;
+}
+
+/** 校验并转换线帽选项 */
+function readCapValue(value: string): LineCapStyle {
+  if (value === "butt" || value === "square") {
+    return value;
+  }
+  return "round";
+}
+
+/** 校验并转换拐角选项 */
+function readJoinValue(value: string): LineJoinStyle {
+  if (value === "miter" || value === "bevel") {
+    return value;
+  }
+  return "round";
+}
+
+/** 校验并转换 SVG 动效选项 */
+function readAnimationValue(value: string): SvgAnimationKind {
+  if (value === "draw" || value === "flow") {
+    return value;
+  }
+  return "none";
+}
+
+/** 校验并转换线条端头选项 */
+function readHeadValue(value: string): ArrowHeadKind {
+  if (
+    value === "classic" ||
+    value === "triangle" ||
+    value === "hollow-triangle" ||
+    value === "diamond" ||
+    value === "circle"
+  ) {
+    return value;
+  }
+  return "none";
 }
 
 /** 更新一个定义域端点，计算成功后才写回原图形 */
@@ -200,6 +289,19 @@ function applyNumber(shape: Shape, property: string, value: number): boolean {
     shape.cornerRadius = value;
   } else if (property === "pointRadius" && shape.kind === "point") {
     shape.pointRadius = value;
+  } else if (property === "gradientAngle" && shape.gradient !== undefined) {
+    shape.gradient.angle = value;
+  } else if (property === "shadowBlur" && shape.shadow !== undefined) {
+    shape.shadow.blur = Math.max(0, Math.min(MAX_SHADOW_BLUR, value));
+  } else if (property === "shadowOffsetX" && shape.shadow !== undefined) {
+    shape.shadow.offsetX = Math.max(-MAX_SHADOW_OFFSET, Math.min(MAX_SHADOW_OFFSET, value));
+  } else if (property === "shadowOffsetY" && shape.shadow !== undefined) {
+    shape.shadow.offsetY = Math.max(-MAX_SHADOW_OFFSET, Math.min(MAX_SHADOW_OFFSET, value));
+  } else if (property === "animationDuration") {
+    shape.animationDuration = Math.max(
+      MIN_ANIMATION_DURATION,
+      Math.min(MAX_ANIMATION_DURATION, value)
+    );
   } else {
     return false;
   }
@@ -283,6 +385,33 @@ function applyCheckbox(shape: Shape, property: string, checked: boolean): boolea
     shape.fill = DEFAULT_FILL;
     if (checked) {
       shape.fill = "none";
+    }
+  } else if (property === "gradientEnabled") {
+    if (checked) {
+      let start = shape.fill;
+      if (start === "none") {
+        start = DEFAULT_FILL;
+        shape.fill = DEFAULT_FILL;
+      }
+      shape.gradient = {
+        kind: "linear",
+        startColor: start,
+        endColor: DEFAULT_GRADIENT_END,
+        angle: 0
+      };
+    } else {
+      delete shape.gradient;
+    }
+  } else if (property === "shadowEnabled") {
+    if (checked) {
+      shape.shadow = {
+        color: DEFAULT_SHADOW_COLOR,
+        blur: DEFAULT_SHADOW_BLUR,
+        offsetX: 0,
+        offsetY: DEFAULT_SHADOW_OFFSET
+      };
+    } else {
+      delete shape.shadow;
     }
   } else {
     return false;
@@ -368,7 +497,64 @@ function colorField(label: string, property: string, value: string): string {
   );
 }
 
-/** 无选区时显示画板尺寸和背景 */
+/** 生成当前作品或选区的 SVG 源码双向编辑区块 */
+function renderSvgCodeSection(document: BoardDocument, selected: Shape[]): string {
+  const selectedIds: string[] = [];
+  for (const shape of selected) {
+    selectedIds.push(shape.id);
+  }
+  let code = "";
+  if (typeof DOMParser !== "undefined") {
+    try {
+      code = createCleanSvg(document, selectedIds);
+    } catch {
+      code = "";
+    }
+  }
+  return (
+    '<section class="property-section"><h2>SVG 源码</h2>' +
+    '<textarea id="svg-source-editor" class="svg-source-editor" aria-label="SVG 源码" rows="5">' +
+    escapeHtml(code) +
+    "</textarea>" +
+    '<div class="multi-actions">' +
+    '<button type="button" data-action="copy-svg-selection">复制 SVG</button>' +
+    '<button type="button" data-action="apply-svg-source">应用源码</button>' +
+    "</div></section>"
+  );
+}
+
+/** 生成多页画板管理区块，单页作品保持简洁并可按需新增页面 */
+function renderPagesSection(document: BoardDocument): string {
+  let listMarkup = "";
+  if (document.pages !== undefined && document.pages.length > 0) {
+    listMarkup = '<div class="page-list">';
+    for (const page of document.pages) {
+      let rowClass = "page-item";
+      if (page.id === document.activePageId) {
+        rowClass = "page-item active";
+      }
+      listMarkup =
+        listMarkup +
+        '<div class="' +
+        rowClass +
+        '"><button type="button" data-page-id="' +
+        escapeHtml(page.id) +
+        '">' +
+        escapeHtml(page.name) +
+        '</button><button type="button" class="icon-button" data-delete-page="' +
+        escapeHtml(page.id) +
+        '" aria-label="删除页面" title="删除页面"><i data-lucide="trash-2" aria-hidden="true"></i></button></div>';
+    }
+    listMarkup = listMarkup + "</div>";
+  }
+  return (
+    '<section class="property-section"><h2>多页画板</h2>' +
+    listMarkup +
+    '<div class="multi-actions"><button type="button" data-action="page-add">新建页面</button><button type="button" data-action="page-duplicate">复制当前页</button></div></section>'
+  );
+}
+
+/** 无选区时显示画板尺寸、多页管理和源码 */
 function renderBoardProperties(document: BoardDocument): string {
   return (
     '<section class="property-section"><div class="section-title"><h2>画板</h2><span>01</span></div><div class="property-grid">' +
@@ -376,7 +562,9 @@ function renderBoardProperties(document: BoardDocument): string {
     numberField("画板高度", "boardHeight", document.height, MIN_BOARD_SIZE, MAX_BOARD_SIZE, false) +
     "</div>" +
     colorField("画布颜色", "background", document.background) +
-    "</section>"
+    "</section>" +
+    renderPagesSection(document) +
+    renderSvgCodeSection(document, [])
   );
 }
 
@@ -385,15 +573,23 @@ export function renderProperties(document: BoardDocument, selected: Shape[]): vo
   const panel = getElement("properties-panel");
   if (selected.length === 0) {
     panel.innerHTML = renderBoardProperties(document);
+    refreshIcons();
     return;
   }
   if (selected.length > 1) {
+    let symbolSyncButton = "";
+    if (selected[0].symbolId !== undefined) {
+      symbolSyncButton = '<button type="button" data-action="sync-symbol">同步同名组件</button>';
+    }
     panel.innerHTML =
       '<section class="property-section"><h2>已选择 ' +
       selected.length +
       " 个对象</h2>" +
       rangeField("透明度", "opacity", selected[0].opacity, 1, OPACITY_STEP) +
-      '<div class="multi-actions"><button type="button" data-action="group">组合</button><button type="button" data-action="ungroup">取消组合</button><button type="button" data-action="align-left">左对齐</button><button type="button" data-action="align-top">顶对齐</button><button type="button" data-action="distribute">水平等距</button><button type="button" data-action="same-width">统一宽度</button></div></section>';
+      '<div class="multi-actions"><button type="button" data-action="group">组合</button><button type="button" data-action="ungroup">取消组合</button><button type="button" data-action="align-left">左对齐</button><button type="button" data-action="align-top">顶对齐</button><button type="button" data-action="distribute">水平等距</button><button type="button" data-action="same-width">统一宽度</button><button type="button" data-action="flip-horizontal">水平翻转</button><button type="button" data-action="flip-vertical">垂直翻转</button><button type="button" data-action="open-array">阵列复制</button><button type="button" data-action="save-symbol">存为组件</button>' +
+      symbolSyncButton +
+      '<button type="button" data-action="boolean-union">布尔并集</button><button type="button" data-action="boolean-subtract">布尔减去</button><button type="button" data-action="boolean-intersect">布尔交集</button><button type="button" data-action="boolean-exclude">布尔异或</button><button type="button" data-action="arrange-on-path">沿路径排布</button><button type="button" data-action="bind-text-path">文字贴合路径</button></div></section>' +
+      renderSvgCodeSection(document, selected);
     return;
   }
   const shape = selected[0];
@@ -494,10 +690,27 @@ export function renderProperties(document: BoardDocument, selected: Shape[]): vo
     !isLine(shape) &&
     shape.kind !== "pencil" &&
     shape.kind !== "text" &&
-    shape.kind !== "function"
+    shape.kind !== "function" &&
+    (shape.kind !== "curve" || shape.pathClosed === true)
   ) {
     markup = markup + colorField("填充", "fill", shape.fill);
     markup = markup + checkboxField("无填充", "noFill", shape.fill === "none");
+    markup = markup + checkboxField("渐变填充", "gradientEnabled", shape.gradient !== undefined);
+    if (shape.gradient !== undefined) {
+      markup =
+        markup +
+        '<label class="property-field"><span>渐变方式</span><select data-property="gradientKind" aria-label="渐变方式"><option value="linear">线性渐变</option><option value="radial">径向渐变</option></select></label>' +
+        colorField("起始色", "gradientStart", shape.gradient.startColor) +
+        colorField("结束色", "gradientEnd", shape.gradient.endColor) +
+        numberField(
+          "渐变角度",
+          "gradientAngle",
+          shape.gradient.angle,
+          -MAX_ROTATION,
+          MAX_ROTATION,
+          false
+        );
+    }
   }
   markup =
     markup +
@@ -507,9 +720,75 @@ export function renderProperties(document: BoardDocument, selected: Shape[]): vo
     "</div>";
   markup =
     markup +
+    '<div class="property-grid">' +
+    '<label class="property-field"><span>线帽</span><select data-property="lineCap" aria-label="线帽"><option value="round">圆头</option><option value="butt">平头</option><option value="square">方头</option></select></label>' +
+    '<label class="property-field"><span>拐角</span><select data-property="lineJoin" aria-label="拐角"><option value="round">圆角</option><option value="miter">尖角</option><option value="bevel">斜角</option></select></label>' +
+    "</div>";
+  if (
+    shape.kind === "arrow" ||
+    shape.kind === "connector" ||
+    (shape.kind === "line" && shape.lineType === "segment")
+  ) {
+    const headOptions =
+      '<option value="none">无</option><option value="classic">开放箭头</option><option value="triangle">实心三角</option><option value="hollow-triangle">空心三角</option><option value="diamond">菱形</option><option value="circle">圆点</option>';
+    markup =
+      markup +
+      '<div class="property-grid">' +
+      '<label class="property-field"><span>起点样式</span><select data-property="startHead" aria-label="起点样式">' +
+      headOptions +
+      "</select></label>" +
+      '<label class="property-field"><span>终点样式</span><select data-property="endHead" aria-label="终点样式">' +
+      headOptions +
+      "</select></label>" +
+      "</div>";
+  }
+  markup =
+    markup +
     '<div class="checkbox-row">' +
     checkboxField("虚线", "dash", shape.dash) +
     checkboxField("辅助对象", "auxiliary", shape.auxiliary) +
+    checkboxField("阴影", "shadowEnabled", shape.shadow !== undefined) +
+    "</div>";
+  if (shape.shadow !== undefined) {
+    markup =
+      markup +
+      colorField("阴影颜色", "shadowColor", shape.shadow.color) +
+      '<div class="property-grid">' +
+      numberField("模糊", "shadowBlur", shape.shadow.blur, 0, MAX_SHADOW_BLUR, false) +
+      numberField(
+        "水平偏移",
+        "shadowOffsetX",
+        shape.shadow.offsetX,
+        -MAX_SHADOW_OFFSET,
+        MAX_SHADOW_OFFSET,
+        false
+      ) +
+      numberField(
+        "垂直偏移",
+        "shadowOffsetY",
+        shape.shadow.offsetY,
+        -MAX_SHADOW_OFFSET,
+        MAX_SHADOW_OFFSET,
+        false
+      ) +
+      "</div>";
+  }
+  let duration = DEFAULT_ANIMATION_DURATION;
+  if (shape.animationDuration !== undefined) {
+    duration = shape.animationDuration;
+  }
+  markup =
+    markup +
+    '<div class="property-grid">' +
+    '<label class="property-field"><span>SVG 动画</span><select data-property="svgAnimation" aria-label="SVG 动画"><option value="none">无</option><option value="draw">描边绘制</option><option value="flow">虚线流动</option></select></label>' +
+    numberField(
+      "时长(秒)",
+      "animationDuration",
+      duration,
+      MIN_ANIMATION_DURATION,
+      MAX_ANIMATION_DURATION,
+      false
+    ) +
     "</div></section>";
   if (shape.formula !== undefined) {
     markup =
@@ -537,10 +816,66 @@ export function renderProperties(document: BoardDocument, selected: Shape[]): vo
       fontOptions() +
       '</select></label><label class="property-field"><span>对齐</span><select data-property="textAlign" aria-label="文字对齐"><option value="start">左对齐</option><option value="middle">居中</option><option value="end">右对齐</option></select></label></section>';
   }
+  if (
+    !fixed &&
+    (shape.kind === "path" ||
+      shape.kind === "curve" ||
+      shape.kind === "pencil" ||
+      shape.kind === "polygon" ||
+      shape.kind === "rect")
+  ) {
+    let pathButtons = "";
+    if (shape.kind === "polygon" || shape.kind === "rect" || shape.kind === "pencil") {
+      pathButtons =
+        pathButtons + '<button type="button" data-action="convert-to-path">转为路径</button>';
+    }
+    if (shape.kind === "pencil" || shape.kind === "path" || shape.kind === "curve") {
+      pathButtons =
+        pathButtons + '<button type="button" data-action="path-smooth">平滑路径</button>';
+    }
+    if (shape.kind === "path" || shape.kind === "curve") {
+      pathButtons =
+        pathButtons +
+        '<button type="button" data-action="path-add-node">插入节点</button>' +
+        '<button type="button" data-action="path-remove-node">删末节点</button>' +
+        '<button type="button" data-action="path-toggle-smooth">平滑/尖角</button>' +
+        '<button type="button" data-action="path-toggle-closed">闭合/断开</button>';
+    }
+    if (pathButtons !== "") {
+      markup =
+        markup +
+        '<section class="property-section"><h2>路径与节点</h2><div class="multi-actions">' +
+        pathButtons +
+        "</div></section>";
+    }
+  }
+  let transformButtons =
+    '<button type="button" data-action="open-array">阵列复制</button><button type="button" data-action="save-symbol">存为组件</button>';
+  if (!fixed) {
+    transformButtons =
+      '<button type="button" data-action="flip-horizontal">水平翻转</button><button type="button" data-action="flip-vertical">垂直翻转</button>' +
+      transformButtons;
+  }
+  if (shape.symbolId !== undefined) {
+    transformButtons =
+      transformButtons + '<button type="button" data-action="sync-symbol">同步同名组件</button>';
+  }
+  if (shape.kind === "text" && shape.textPathId !== undefined) {
+    transformButtons =
+      transformButtons +
+      '<button type="button" data-action="unbind-text-path">解除路径文字</button>';
+  }
+  markup =
+    markup +
+    '<section class="property-section"><h2>变换与组件</h2><div class="multi-actions">' +
+    transformButtons +
+    "</div></section>";
   if (isDependent(shape)) {
     let relationship = shape.relation.kind.toString();
     if (shape.relation.kind === "point-on-outline") {
       relationship = "沿边框或曲线移动";
+    } else if (shape.relation.kind === "reflect") {
+      relationship = "对称构造";
     }
     const names: string[] = [];
     for (const id of shape.relation.sources) {
@@ -557,6 +892,7 @@ export function renderProperties(document: BoardDocument, selected: Shape[]): vo
       escapeHtml(names.join("、")) +
       "</p></section>";
   }
+  markup = markup + renderSvgCodeSection(document, selected);
   panel.innerHTML = markup;
   for (const control of panel.querySelectorAll("[data-property]")) {
     if (control instanceof HTMLElement) {
@@ -565,11 +901,49 @@ export function renderProperties(document: BoardDocument, selected: Shape[]): vo
   }
   const font = panel.querySelector('[data-property="fontFamily"]');
   const align = panel.querySelector('[data-property="textAlign"]');
+  const gradientKind = panel.querySelector('[data-property="gradientKind"]');
+  const lineCap = panel.querySelector('[data-property="lineCap"]');
+  const lineJoin = panel.querySelector('[data-property="lineJoin"]');
+  const startHead = panel.querySelector('[data-property="startHead"]');
+  const endHead = panel.querySelector('[data-property="endHead"]');
+  const svgAnimation = panel.querySelector('[data-property="svgAnimation"]');
   if (font instanceof HTMLSelectElement) {
     font.value = shape.fontFamily;
   }
   if (align instanceof HTMLSelectElement) {
     align.value = shape.textAlign;
+  }
+  if (gradientKind instanceof HTMLSelectElement && shape.gradient !== undefined) {
+    gradientKind.value = shape.gradient.kind;
+  }
+  if (lineCap instanceof HTMLSelectElement) {
+    lineCap.value = shape.lineCap || "round";
+  }
+  if (lineJoin instanceof HTMLSelectElement) {
+    let joinValue = "round";
+    if (shape.kind === "arrow" || shape.kind === "connector") {
+      joinValue = "miter";
+    }
+    if (shape.lineJoin !== undefined) {
+      joinValue = shape.lineJoin;
+    }
+    lineJoin.value = joinValue;
+  }
+  if (startHead instanceof HTMLSelectElement) {
+    startHead.value = shape.startHead || "none";
+  }
+  if (endHead instanceof HTMLSelectElement) {
+    let endValue = "none";
+    if (shape.kind === "arrow" || shape.kind === "connector") {
+      endValue = "classic";
+    }
+    if (shape.endHead !== undefined) {
+      endValue = shape.endHead;
+    }
+    endHead.value = endValue;
+  }
+  if (svgAnimation instanceof HTMLSelectElement) {
+    svgAnimation.value = shape.svgAnimation || "none";
   }
   refreshIcons();
 }

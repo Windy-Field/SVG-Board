@@ -1,5 +1,6 @@
 import type { BoardDocument } from "../core/types";
 import { createSvg, downloadBlob, exportPng, getFileName, saveProject } from "../storage/files";
+import { copyTextToClipboard, createCleanSvg } from "../storage/svg-snippets";
 import { getDialog, getElement } from "./ui";
 import { afterDialogExit } from "./motion";
 
@@ -29,9 +30,14 @@ function clearPreview(): void {
   }
 }
 
-/** 预览、SVG 和 PNG 使用相同的裁剪与透明背景设置 */
-function renderSvg(board: BoardDocument): string {
-  return createSvg(board, { crop: true, transparent: true, hideAuxiliary: true });
+/** 预览和静态 PNG 导出关闭描边动画，保证完整显示所有笔画 */
+function renderSvg(board: BoardDocument, animated: boolean = false): string {
+  return createSvg(board, {
+    crop: true,
+    transparent: true,
+    hideAuxiliary: true,
+    animated: animated
+  });
 }
 
 /** 在对话框内显示处理结果，避免提示被遮罩挡住 */
@@ -90,14 +96,26 @@ export async function handleExportAction(action: string, board: BoardDocument): 
     if (action === "export-project") {
       saveProject(board);
       showExportStatus("已发起项目下载", "success");
+    } else if (action === "copy-svg") {
+      await copyTextToClipboard(createCleanSvg(board, []));
+      showExportStatus("已复制精简 SVG 代码", "success");
     } else if (action === "export-svg") {
       const filename = getFileName(board.name) + ".svg";
-      downloadBlob(new Blob([renderSvg(board)], { type: "image/svg+xml" }), filename);
+      downloadBlob(
+        new Blob([createSvg(board, { crop: true, transparent: true, hideAuxiliary: true })], {
+          type: "image/svg+xml"
+        }),
+        filename
+      );
       showExportStatus("已发起 SVG 下载", "success");
+    } else if (action === "export-animated-svg") {
+      const filename = getFileName(board.name) + "-animated.svg";
+      downloadBlob(new Blob([renderSvg(board, true)], { type: "image/svg+xml" }), filename);
+      showExportStatus("已发起动态 SVG 下载", "success");
     } else if (action === "export-png") {
       setExporting(true);
       showExportStatus("正在生成 PNG", "pending");
-      await exportPng(renderSvg(board), board.name);
+      await exportPng(renderSvg(board, false), board.name);
       showExportStatus("已发起 PNG 下载", "success");
     }
   } catch (error) {

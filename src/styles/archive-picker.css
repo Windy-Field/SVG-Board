@@ -1,27 +1,35 @@
 /* 存档触发按钮与弹出菜单共用行高，名称始终居中 */
 :root {
-  /* 标题栏存档按钮的高度，单位为像素 */
-  --archive-control-height: 36px;
+  /* 标题栏存档按钮默认宽度与高度，单位为像素 */
+  --archive-control-width: 212px;
+  --archive-control-height: var(--control-height-lg);
   /* 每个存档选项的最小高度，单位为像素 */
   --archive-option-height: 38px;
-  /* 存档菜单的最大高度，超过后在菜单内部滚动 */
+  /* 存档菜单的最大高度，超过后在菜单内部滚动，单位为像素 */
   --archive-menu-height: 280px;
 }
+
 .archive-picker {
+  display: flex;
+  align-items: center;
+  gap: var(--compact-gap);
   min-width: 0;
 }
+
 #archive-select {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr) 18px;
   align-items: center;
   gap: 6px;
-  width: 210px;
+  width: var(--archive-control-width);
   height: var(--archive-control-height);
   padding: 0 10px;
   border: 1px solid var(--color-input-rule);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--color-paper);
+  box-shadow: var(--shadow-xs);
 }
+
 #archive-label {
   grid-column: 2;
   min-width: 0;
@@ -32,47 +40,85 @@
   font-size: 14px;
   font-weight: 600;
 }
+
 #archive-select svg {
   grid-column: 3;
   width: 18px;
   height: 18px;
   color: var(--color-muted);
 }
+
 #archive-select[aria-expanded="true"] {
   border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-accent-soft);
 }
+
 .archive-options {
   position: fixed;
   margin: 0;
-  padding: 5px;
-  max-width: calc(100vw - 16px);
+  padding: 6px;
+  max-width: calc(100vw - var(--space-lg));
   max-height: var(--archive-menu-height);
   overflow-y: auto;
   border: 1px solid var(--color-rule);
-  border-radius: 6px;
-  background: var(--color-paper);
-  box-shadow: 0 4px 16px var(--color-backdrop);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-glass);
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-md);
 }
+
 .archive-options:popover-open {
   display: grid;
   gap: 2px;
 }
+
 .archive-options button {
   min-width: 0;
   min-height: var(--archive-option-height);
-  padding: 6px 10px;
+  padding: 6px 12px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-control);
+  background: transparent;
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: center;
   font-size: 14px;
 }
+
 .archive-options button[aria-selected="true"] {
   color: var(--color-accent);
   background: var(--color-selected);
+  font-weight: 600;
 }
+
+.archive-order-list {
+  display: grid;
+  gap: var(--compact-gap);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: var(--archive-menu-height);
+  overflow: auto;
+}
+
+.archive-order-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  border-bottom: 1px solid var(--color-rule-soft);
+  gap: var(--compact-gap);
+  padding: var(--space-xs);
+}
+
+.archive-order-list span {
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 60rem) {
+  .archive-picker {
+    flex: 1;
+  }
+
   #archive-select {
     width: 100%;
   }

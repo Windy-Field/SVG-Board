@@ -1,12 +1,31 @@
-import { Circle, Ellipse, FabricImage, Line, Path, Polygon, Rect, Textbox } from "fabric";
+import {
+  Circle,
+  Ellipse,
+  FabricImage,
+  Gradient,
+  Line,
+  Path,
+  Polygon,
+  Rect,
+  Shadow,
+  Textbox
+} from "fabric";
 import type { FabricObject } from "fabric";
 import { getBounds } from "../core/model";
-import type { Bounds, Shape } from "../core/types";
+import type {
+  ArrowHeadKind,
+  Bounds,
+  GradientFill,
+  LineCapStyle,
+  LineJoinStyle,
+  Shape
+} from "../core/types";
 import { extendedLinePoints } from "../geometry/extended-lines";
 import { functionLabelAnchor, getFunctionLabel, updateFunctionPath } from "../math/plots";
 import { hasOpenDomain } from "../math/domain";
 import { svgImageUrl } from "../storage/svg-image";
 import { curvePath, regularPoints } from "../objects/shapes";
+import { shapeToCenteredSvgPath } from "../geometry/path-layout";
 
 // 控制点大小，单位为屏幕像素
 export const HANDLE_SIZE = 10;
@@ -34,7 +53,7 @@ const FUNCTION_LABEL_GAP = 12;
 const LABEL_CHARACTER_RATIO = 0.65;
 
 /** 根据作品创建库中的几何对象，控制点与变换交给 Fabric */
-export function createFabricShape(shape: Shape, clip?: Bounds): FabricObject {
+export function createFabricShape(shape: Shape, clip?: Bounds, allShapes?: Shape[]): FabricObject {
   if (clip !== undefined && hasOpenDomain(shape.formula)) {
     shape = structuredClone(shape);
     updateFunctionPath(shape, clip);
@@ -56,8 +75,12 @@ export function createFabricShape(shape: Shape, clip?: Bounds): FabricObject {
   } else if (shape.kind === "point") {
     object = new Circle({ radius: shape.pointRadius });
   } else if (shape.kind === "line") {
-    const points = extendedLinePoints(shape, clip);
-    object = new Line([points[0].x, points[0].y, points[1].x, points[1].y]);
+    if (usesArrowPath(shape)) {
+      object = createArrow(shape);
+    } else {
+      const points = extendedLinePoints(shape, clip);
+      object = new Line([points[0].x, points[0].y, points[1].x, points[1].y]);
+    }
   } else if (shape.kind === "arrow" || shape.kind === "connector") {
     object = createArrow(shape);
   } else if (shape.kind === "svg-image" && shape.svgImage !== undefined) {
@@ -108,32 +131,61 @@ export function createFabricShape(shape: Shape, clip?: Bounds): FabricObject {
       const characters = Array.from(shape.text);
       displayText = characters.join("\n");
     }
-    object = new Textbox(displayText, {
-      width: width,
-      fontSize: shape.fontSize,
-      fontFamily: shape.fontFamily,
-      fontWeight: getFontWeight(shape),
-      fontStyle: getFontStyle(shape),
-      underline: shape.underline,
-      textAlign: getTextAlign(shape.textAlign),
-      fill: shape.stroke,
-      splitByGrapheme: true,
-      padding: OBJECT_PADDING
-    });
+    let carrierPath: Path | undefined;
+    if (
+      shape.textPathId !== undefined &&
+      allShapes !== undefined &&
+      typeof document !== "undefined"
+    ) {
+      for (const candidate of allShapes) {
+        if (candidate.id === shape.textPathId) {
+          const pathData = shapeToCenteredSvgPath(candidate);
+          if (pathData !== "") {
+            carrierPath = new Path(pathData, { fill: "", stroke: "" });
+          }
+          break;
+        }
+      }
+    }
+    if (carrierPath !== undefined) {
+      object = new Textbox(displayText, {
+        width: width,
+        fontSize: shape.fontSize,
+        fontFamily: shape.fontFamily,
+        fontWeight: getFontWeight(shape),
+        fontStyle: getFontStyle(shape),
+        underline: shape.underline,
+        textAlign: getTextAlign(shape.textAlign),
+        fill: shape.stroke,
+        splitByGrapheme: true,
+        padding: OBJECT_PADDING,
+        path: carrierPath,
+        pathAlign: "center"
+      });
+    } else {
+      object = new Textbox(displayText, {
+        width: width,
+        fontSize: shape.fontSize,
+        fontFamily: shape.fontFamily,
+        fontWeight: getFontWeight(shape),
+        fontStyle: getFontStyle(shape),
+        underline: shape.underline,
+        textAlign: getTextAlign(shape.textAlign),
+        fill: shape.stroke,
+        splitByGrapheme: true,
+        padding: OBJECT_PADDING
+      });
+    }
     object.set({ minWidth: 12 });
     // 使用字体的自然高度，不把一行标题强行拉伸成预设文本框高度
   }
-  let fill = shape.fill;
-  if (
-    fill === "none" ||
-    shape.kind === "line" ||
-    shape.kind === "arrow" ||
-    shape.kind === "connector" ||
-    shape.kind === "pencil" ||
-    shape.kind === "curve" ||
-    shape.kind === "function"
-  ) {
+  let fill: string | Gradient<"linear"> | Gradient<"radial"> = shape.fill;
+  const fillable =
+    !isStrokeOnlyKind(shape) && (shape.kind !== "curve" || shape.pathClosed === true);
+  if (fill === "none" || !fillable) {
     fill = "";
+  } else if (shape.gradient !== undefined) {
+    fill = createFabricGradient(shape.gradient, width, height);
   }
   let stroke = shape.stroke;
   let strokeWidth = shape.strokeWidth;
@@ -155,6 +207,29 @@ export function createFabricShape(shape: Shape, clip?: Bounds): FabricObject {
   if (shape.dash) {
     dash = [8, 6];
   }
+  let shadow: Shadow | null = null;
+  if (
+    shape.shadow !== undefined &&
+    (shape.shadow.blur > 0 || shape.shadow.offsetX !== 0 || shape.shadow.offsetY !== 0)
+  ) {
+    shadow = new Shadow({
+      color: shape.shadow.color,
+      blur: shape.shadow.blur,
+      offsetX: shape.shadow.offsetX,
+      offsetY: shape.shadow.offsetY
+    });
+  }
+  let lineCap: LineCapStyle = "round";
+  if (shape.lineCap !== undefined) {
+    lineCap = shape.lineCap;
+  }
+  let lineJoin: LineJoinStyle = "round";
+  if (shape.kind === "arrow" || shape.kind === "connector") {
+    lineJoin = "miter";
+  }
+  if (shape.lineJoin !== undefined) {
+    lineJoin = shape.lineJoin;
+  }
   object.set({
     left: bounds.x + bounds.width / 2,
     top: bounds.y + bounds.height / 2,
@@ -166,6 +241,7 @@ export function createFabricShape(shape: Shape, clip?: Bounds): FabricObject {
     strokeWidth: strokeWidth,
     strokeDashArray: dash,
     opacity: shape.opacity,
+    shadow: shadow,
     strokeUniform: true,
     cornerStyle: "circle",
     cornerSize: HANDLE_SIZE,
@@ -177,11 +253,8 @@ export function createFabricShape(shape: Shape, clip?: Bounds): FabricObject {
     objectCaching: false,
     lockScalingFlip: true
   });
-  object.set({ strokeLineCap: "round", strokeLineJoin: "round" });
-  if (shape.kind === "arrow" || shape.kind === "connector") {
-    object.set({ strokeLineJoin: "miter" });
-  }
-  if (object instanceof Path && (shape.kind === "arrow" || shape.kind === "connector")) {
+  object.set({ strokeLineCap: lineCap, strokeLineJoin: lineJoin });
+  if (object instanceof Path && usesArrowPath(shape)) {
     // 路径外框包含箭头两翼，不能把外框中心误当成线段中心
     const angle = (shape.rotation * Math.PI) / 180;
     object.left =
@@ -190,9 +263,20 @@ export function createFabricShape(shape: Shape, clip?: Bounds): FabricObject {
       object.top + object.pathOffset.x * Math.sin(angle) + object.pathOffset.y * Math.cos(angle);
   }
   if (shape.kind === "text") {
-    object.top = bounds.y + object.getScaledHeight() / 2;
+    if (shape.textPathId !== undefined && allShapes !== undefined) {
+      for (const candidate of allShapes) {
+        if (candidate.id === shape.textPathId) {
+          const carrierBounds = getBounds(candidate);
+          object.left = carrierBounds.x + carrierBounds.width / 2;
+          object.top = carrierBounds.y + carrierBounds.height / 2;
+          break;
+        }
+      }
+    } else {
+      object.top = bounds.y + object.getScaledHeight() / 2;
+    }
   }
-  if (shape.kind === "line" && shape.lineType !== "segment") {
+  if (shape.kind === "line" && shape.lineType !== "segment" && !usesArrowPath(shape)) {
     const points = extendedLinePoints(shape, clip);
     object.set({
       left: (points[0].x + points[1].x) / 2,
@@ -210,6 +294,76 @@ export function createFabricShape(shape: Shape, clip?: Bounds): FabricObject {
   return object;
 }
 
+/** 判断对象是否配置了起止端头且需要按路径箭头方式绘制 */
+export function usesArrowPath(shape: Shape): boolean {
+  if (shape.kind === "arrow" || shape.kind === "connector") {
+    return true;
+  }
+  if (shape.kind === "line" && shape.lineType === "segment") {
+    const hasStart = shape.startHead !== undefined && shape.startHead !== "none";
+    const hasEnd = shape.endHead !== undefined && shape.endHead !== "none";
+    return hasStart || hasEnd;
+  }
+  return false;
+}
+
+/** 判断图形类型是否固定只绘制描边而不使用面填充 */
+function isStrokeOnlyKind(shape: Shape): boolean {
+  return (
+    shape.kind === "line" ||
+    shape.kind === "arrow" ||
+    shape.kind === "connector" ||
+    shape.kind === "pencil" ||
+    shape.kind === "function"
+  );
+}
+
+/** 根据渐变类型与角度生成 Fabric 渐变填充对象 */
+function createFabricGradient(
+  gradient: GradientFill,
+  width: number,
+  height: number
+): Gradient<"linear"> | Gradient<"radial"> {
+  if (gradient.kind === "radial") {
+    const radius = Math.max(width, height) / 2;
+    return new Gradient({
+      type: "radial",
+      gradientUnits: "pixels",
+      coords: {
+        x1: width / 2,
+        y1: height / 2,
+        r1: 0,
+        x2: width / 2,
+        y2: height / 2,
+        r2: Math.max(1, radius)
+      },
+      colorStops: [
+        { offset: 0, color: gradient.startColor },
+        { offset: 1, color: gradient.endColor }
+      ]
+    });
+  }
+  const radians = (gradient.angle * Math.PI) / 180;
+  const halfW = width / 2;
+  const halfH = height / 2;
+  const dx = Math.cos(radians) * halfW;
+  const dy = Math.sin(radians) * halfH;
+  return new Gradient({
+    type: "linear",
+    gradientUnits: "pixels",
+    coords: {
+      x1: halfW - dx,
+      y1: halfH - dy,
+      x2: halfW + dx,
+      y2: halfH + dy
+    },
+    colorStops: [
+      { offset: 0, color: gradient.startColor },
+      { offset: 1, color: gradient.endColor }
+    ]
+  });
+}
+
 /** 判断对象是否只有笔画，用于设置精确命中 */
 function isStrokeShape(shape: Shape): boolean {
   if (shape.kind === "text") {
@@ -220,20 +374,28 @@ function isStrokeShape(shape: Shape): boolean {
     shape.kind === "arrow" ||
     shape.kind === "connector" ||
     shape.kind === "pencil" ||
-    shape.kind === "curve" ||
+    (shape.kind === "curve" && shape.pathClosed !== true) ||
     shape.kind === "function" ||
     shape.fill === "none"
   );
 }
 
 /** 在原对象上更新关联几何，不从画布移除对象，以保留选区与图层顺序 */
-export function updateFabricGeometry(object: FabricObject, shape: Shape, clip?: Bounds): void {
-  const replacement = createFabricShape(shape, clip);
+export function updateFabricGeometry(
+  object: FabricObject,
+  shape: Shape,
+  clip?: Bounds,
+  allShapes?: Shape[]
+): void {
+  const replacement = createFabricShape(shape, clip, allShapes);
   if (object instanceof Path && replacement instanceof Path) {
     object.set({ path: replacement.path, pathOffset: replacement.pathOffset });
   }
   if (object instanceof Line && replacement instanceof Line) {
     object.set({ x1: replacement.x1, y1: replacement.y1, x2: replacement.x2, y2: replacement.y2 });
+  }
+  if (object instanceof Polygon && replacement instanceof Polygon) {
+    object.set({ points: replacement.points, pathOffset: replacement.pathOffset });
   }
   object.set({
     width: replacement.width,
@@ -247,47 +409,201 @@ export function updateFabricGeometry(object: FabricObject, shape: Shape, clip?: 
   replacement.dispose();
 }
 
-/** 生成箭头或直角连接线的路径，箭头与线始终作为一个对象编辑 */
+/** 按给定端头类型生成 SVG 路径片段，同时返回主干应缩短的距离 */
+function headPathSegment(
+  tipX: number,
+  tipY: number,
+  angle: number,
+  head: ArrowHeadKind,
+  headSize: number
+): { commands: string; shorten: number } {
+  if (head === "none") {
+    return { commands: "", shorten: 0 };
+  }
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  if (head === "classic") {
+    const firstX = tipX - headSize * Math.cos(angle - ARROW_HEAD_ANGLE);
+    const firstY = tipY - headSize * Math.sin(angle - ARROW_HEAD_ANGLE);
+    const secondX = tipX - headSize * Math.cos(angle + ARROW_HEAD_ANGLE);
+    const secondY = tipY - headSize * Math.sin(angle + ARROW_HEAD_ANGLE);
+    return {
+      commands:
+        " M " + firstX + " " + firstY + " L " + tipX + " " + tipY + " L " + secondX + " " + secondY,
+      shorten: 0
+    };
+  }
+  if (head === "triangle" || head === "hollow-triangle") {
+    const firstX = tipX - headSize * Math.cos(angle - ARROW_HEAD_ANGLE);
+    const firstY = tipY - headSize * Math.sin(angle - ARROW_HEAD_ANGLE);
+    const secondX = tipX - headSize * Math.cos(angle + ARROW_HEAD_ANGLE);
+    const secondY = tipY - headSize * Math.sin(angle + ARROW_HEAD_ANGLE);
+    const baseDist = headSize * Math.cos(ARROW_HEAD_ANGLE);
+    let commands =
+      " M " +
+      firstX +
+      " " +
+      firstY +
+      " L " +
+      tipX +
+      " " +
+      tipY +
+      " L " +
+      secondX +
+      " " +
+      secondY +
+      " Z";
+    if (head === "triangle") {
+      // 实心效果通过内嵌折线补足，避免连接线折角区域误填充
+      const innerX = tipX - cos * (baseDist * 0.55);
+      const innerY = tipY - sin * (baseDist * 0.55);
+      const mid1X = (firstX + tipX) / 2;
+      const mid1Y = (firstY + tipY) / 2;
+      const mid2X = (secondX + tipX) / 2;
+      const mid2Y = (secondY + tipY) / 2;
+      commands =
+        commands +
+        " M " +
+        mid1X +
+        " " +
+        mid1Y +
+        " L " +
+        innerX +
+        " " +
+        innerY +
+        " L " +
+        mid2X +
+        " " +
+        mid2Y +
+        " M " +
+        (firstX + secondX) / 2 +
+        " " +
+        (firstY + secondY) / 2 +
+        " L " +
+        tipX +
+        " " +
+        tipY;
+    }
+    return { commands: commands, shorten: baseDist };
+  }
+  if (head === "diamond") {
+    const span = headSize * 0.95;
+    const halfSpan = span / 2;
+    const wing = span * 0.42;
+    const midX = tipX - cos * halfSpan;
+    const midY = tipY - sin * halfSpan;
+    const backX = tipX - cos * span;
+    const backY = tipY - sin * span;
+    const perpX = -sin * wing;
+    const perpY = cos * wing;
+    const commands =
+      " M " +
+      tipX +
+      " " +
+      tipY +
+      " L " +
+      (midX + perpX) +
+      " " +
+      (midY + perpY) +
+      " L " +
+      backX +
+      " " +
+      backY +
+      " L " +
+      (midX - perpX) +
+      " " +
+      (midY - perpY) +
+      " Z";
+    return { commands: commands, shorten: span };
+  }
+  const radius = headSize * 0.3;
+  const centerX = tipX - cos * radius;
+  const centerY = tipY - sin * radius;
+  const leftX = centerX - radius;
+  const rightX = centerX + radius;
+  const commands =
+    " M " +
+    leftX +
+    " " +
+    centerY +
+    " A " +
+    radius +
+    " " +
+    radius +
+    " 0 1 0 " +
+    rightX +
+    " " +
+    centerY +
+    " A " +
+    radius +
+    " " +
+    radius +
+    " 0 1 0 " +
+    leftX +
+    " " +
+    centerY +
+    " Z";
+  return { commands: commands, shorten: radius * 2 };
+}
+
+/** 生成箭头或直角连接线的路径，支持多端头样式且始终作为一个对象编辑 */
 function createArrow(shape: Shape): Path {
   const startX = -shape.width / 2;
   const startY = -shape.height / 2;
   const endX = shape.width / 2;
   const endY = shape.height / 2;
-  let path = "M " + startX + " " + startY + " L " + endX + " " + endY;
-  let angle = Math.atan2(shape.height, shape.width);
-  if (shape.kind === "connector") {
-    const bendX = startX + shape.width * shape.bend;
-    path = "M " + startX + " " + startY + " H " + bendX + " V " + endY + " H " + endX;
-    angle = 0;
-    if (shape.width < 0) {
-      angle = Math.PI;
-    }
+  let startHead: ArrowHeadKind = "none";
+  if (shape.startHead !== undefined) {
+    startHead = shape.startHead;
   }
-  if (shape.kind === "connector" && Math.abs(shape.width) < 1) {
-    angle = Math.PI / 2;
-    if (shape.height < 0) {
-      angle = -Math.PI / 2;
+  let endHead: ArrowHeadKind = "none";
+  if (shape.kind === "arrow" || shape.kind === "connector") {
+    endHead = "classic";
+  }
+  if (shape.endHead !== undefined) {
+    endHead = shape.endHead;
+  }
+  const lineLength = Math.hypot(shape.width, shape.height);
+  let startAngle = Math.atan2(-shape.height, -shape.width);
+  let endAngle = Math.atan2(shape.height, shape.width);
+  if (shape.kind === "connector") {
+    startAngle = Math.PI;
+    if (shape.width < 0) {
+      startAngle = 0;
+    }
+    endAngle = 0;
+    if (shape.width < 0) {
+      endAngle = Math.PI;
+    }
+    if (Math.abs(shape.width) < 1) {
+      startAngle = -Math.PI / 2;
+      endAngle = Math.PI / 2;
+      if (shape.height < 0) {
+        startAngle = Math.PI / 2;
+        endAngle = -Math.PI / 2;
+      }
     }
   }
   const headSize = Math.max(ARROW_HEAD_SIZE, shape.strokeWidth * ARROW_HEAD_STROKE_RATIO);
-  const firstX = endX - headSize * Math.cos(angle - ARROW_HEAD_ANGLE);
-  const firstY = endY - headSize * Math.sin(angle - ARROW_HEAD_ANGLE);
-  const secondX = endX - headSize * Math.cos(angle + ARROW_HEAD_ANGLE);
-  const secondY = endY - headSize * Math.sin(angle + ARROW_HEAD_ANGLE);
-  path =
-    path +
-    " M " +
-    firstX +
-    " " +
-    firstY +
-    " L " +
-    endX +
-    " " +
-    endY +
-    " L " +
-    secondX +
-    " " +
-    secondY;
+  const startInfo = headPathSegment(startX, startY, startAngle, startHead, headSize);
+  const endInfo = headPathSegment(endX, endY, endAngle, endHead, headSize);
+  let stemStartX = startX;
+  let stemStartY = startY;
+  let stemEndX = endX;
+  let stemEndY = endY;
+  if (lineLength > startInfo.shorten + endInfo.shorten + 2) {
+    stemStartX = startX - Math.cos(startAngle) * startInfo.shorten;
+    stemStartY = startY - Math.sin(startAngle) * startInfo.shorten;
+    stemEndX = endX - Math.cos(endAngle) * endInfo.shorten;
+    stemEndY = endY - Math.sin(endAngle) * endInfo.shorten;
+  }
+  let path = "M " + stemStartX + " " + stemStartY + " L " + stemEndX + " " + stemEndY;
+  if (shape.kind === "connector") {
+    const bendX = startX + shape.width * shape.bend;
+    path =
+      "M " + stemStartX + " " + stemStartY + " H " + bendX + " V " + stemEndY + " H " + stemEndX;
+  }
+  path = path + startInfo.commands + endInfo.commands;
   return new Path(path, { fill: "" });
 }
 

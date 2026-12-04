@@ -7,6 +7,7 @@ import type { BoardDocument, Bounds, Shape } from "../core/types";
 import { prepareDocument, contentBounds, visualBounds } from "./content";
 import { importSvg } from "./svg-import";
 import { SVG_NAMESPACE } from "./svg-image";
+import { hasAnimatedShapes, injectSvgAnimations } from "./svg-animation";
 
 // 导出图形四周留白，单位为画布坐标
 const EXPORT_PADDING = 32;
@@ -24,9 +25,10 @@ export interface ExportOptions {
   hideAuxiliary: boolean;
   area?: Bounds;
   includeProject?: boolean;
+  animated?: boolean;
 }
 
-/** 生成独立 SVG，并嵌入经过校验的项目元数据以便再次编辑 */
+/** 生成独立 SVG，按需注入 CSS 动效并嵌入经过校验的项目元数据 */
 export function createSvg(document: BoardDocument, options: ExportOptions): string {
   const invalid = updateRelations(document);
   const visible: Shape[] = [];
@@ -46,11 +48,14 @@ export function createSvg(document: BoardDocument, options: ExportOptions): stri
     canvas.backgroundColor = document.background;
   }
   visible.sort(compareLayers);
+  const shapeSequence: (Shape | null)[] = [];
   for (const shape of visible) {
-    canvas.add(createFabricShape(shape, bounds));
+    canvas.add(createFabricShape(shape, bounds, document.shapes));
+    shapeSequence.push(shape);
     const label = createFabricLabel(shape);
     if (label !== null) {
       canvas.add(label);
+      shapeSequence.push(null);
     }
   }
   const svg = canvas.toSVG({
@@ -60,14 +65,21 @@ export function createSvg(document: BoardDocument, options: ExportOptions): stri
     height: String(bounds.height)
   });
   canvas.destroy();
-  if (options.includeProject === false) {
+  const needAnimation =
+    options.animated === true || (options.animated !== false && hasAnimatedShapes(visible));
+  if (options.includeProject === false && !needAnimation) {
     return svg;
   }
   const xml = new DOMParser().parseFromString(svg, "image/svg+xml");
-  const metadata = xml.createElementNS(SVG_NAMESPACE, "metadata");
-  metadata.setAttribute("id", "svg-board-project");
-  metadata.textContent = JSON.stringify(prepareDocument(document));
-  xml.documentElement.prepend(metadata);
+  if (needAnimation) {
+    injectSvgAnimations(xml, shapeSequence, options.animated === true);
+  }
+  if (options.includeProject !== false) {
+    const metadata = xml.createElementNS(SVG_NAMESPACE, "metadata");
+    metadata.setAttribute("id", "svg-board-project");
+    metadata.textContent = JSON.stringify(prepareDocument(document));
+    xml.documentElement.prepend(metadata);
+  }
   return new XMLSerializer().serializeToString(xml.documentElement);
 }
 
@@ -113,13 +125,21 @@ export function getFileName(name: string): string {
   return cleaned;
 }
 
+/** 生成完整项目的文件名和内容，供保存与下载共用 */
+export function projectFile(document: BoardDocument): { name: string; contents: Blob } {
+  const prepared = prepareDocument(document);
+  const text = JSON.stringify(prepared, null, 2);
+  parseDocument(text);
+  return {
+    name: getFileName(document.name) + ".svgboard.json",
+    contents: new Blob([text], { type: "application/json" })
+  };
+}
+
 /** 下载完整项目，图形关系和辅助对象均保留 */
 export function saveProject(document: BoardDocument): void {
-  const text = JSON.stringify(prepareDocument(document), null, 2);
-  downloadBlob(
-    new Blob([text], { type: "application/json" }),
-    getFileName(document.name) + ".svgboard.json"
-  );
+  const file = projectFile(document);
+  downloadBlob(file.contents, file.name);
 }
 
 /** 优先恢复项目数据，普通 SVG 按图元或整图导入 */

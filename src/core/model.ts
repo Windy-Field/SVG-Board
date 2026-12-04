@@ -66,6 +66,22 @@ export const MAX_DESCRIPTION_LENGTH = 100000;
 export const MAX_ROTATION = 36000;
 // 对象描边的最大宽度，单位为画布坐标
 export const MAX_STROKE_WIDTH = 100;
+// 阴影模糊半径上限，单位为画布坐标
+export const MAX_SHADOW_BLUR = 100;
+// 阴影水平和垂直偏移上限，单位为画布坐标
+export const MAX_SHADOW_OFFSET = 200;
+// SVG 动效单次循环最短和最长持续时间，单位为秒
+export const MIN_ANIMATION_DURATION = 0.2;
+export const MAX_ANIMATION_DURATION = 30;
+export const DEFAULT_ANIMATION_DURATION = 2;
+// 单条钢笔或可编辑路径允许保存的最大锚点数
+export const MAX_PATH_NODES = 1000;
+// 单个项目允许保存的最大画板页数
+export const MAX_PAGES = 20;
+// 单个项目允许保存的最大自定义组件数量
+export const MAX_SYMBOLS = 100;
+// 网格与环形阵列允许设置的最大行数、列数或份数
+export const MAX_ARRAY_COUNT = 20;
 // 新作品的说明初始模板
 const DESCRIPTION_TEMPLATE = "# 项目介绍\n\n## 用途\n\n\n## 图示说明\n\n\n## 备注\n\n";
 // 图形名称用于属性标题与新对象命名

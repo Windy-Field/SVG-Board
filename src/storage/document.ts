@@ -5,7 +5,22 @@ import {
   MIN_BOARD_SIZE,
   MAX_BOARD_SIZE
 } from "../core/model";
-import type { BoardDocument, FunctionDefinition, Relation, Shape, ShapeKind } from "../core/types";
+import type {
+  ArrowHeadKind,
+  BoardDocument,
+  BoardPage,
+  BoardSymbol,
+  FunctionDefinition,
+  GradientFill,
+  LineCapStyle,
+  LineJoinStyle,
+  PathNode,
+  Relation,
+  ShadowStyle,
+  Shape,
+  ShapeKind,
+  SvgAnimationKind
+} from "../core/types";
 import { MAX_COORDINATE_POINTS } from "../math/coordinates";
 import { MAX_FIT_DEGREE, updateFunctionPath } from "../math/plots";
 import { readDomainMaximum, readDomainMinimum } from "../math/domain";
@@ -19,7 +34,14 @@ import {
   MIN_POINT_RADIUS,
   DEFAULT_BEND_RATIO,
   MAX_IDENTIFIER_LENGTH,
-  MAX_LAYER
+  MAX_LAYER,
+  MAX_SHADOW_BLUR,
+  MAX_SHADOW_OFFSET,
+  MIN_ANIMATION_DURATION,
+  MAX_ANIMATION_DURATION,
+  MAX_PATH_NODES,
+  MAX_PAGES,
+  MAX_SYMBOLS
 } from "../core/model";
 import { createDocument, DEFAULT_BACKGROUND } from "../core/model";
 import { convertPointLabels } from "../objects/point-labels";
@@ -112,7 +134,12 @@ function readShape(value: unknown): Shape {
   if (!isRecord(value) || !isRecord(value.relation)) {
     throw new Error("文件缺少图形或构造信息");
   }
-  const relationKind = value.relation.kind;
+  // 旧版对称副本按保存时的位置保留，断开同步关系
+  const legacySymmetry = value.relation.kind === "symmetry";
+  let relationKind = value.relation.kind;
+  if (legacySymmetry) {
+    relationKind = "none";
+  }
   if (
     relationKind !== "none" &&
     relationKind !== "connector" &&
@@ -124,7 +151,9 @@ function readShape(value: unknown): Shape {
     relationKind !== "label" &&
     relationKind !== "point-on-outline" &&
     relationKind !== "fit" &&
-    relationKind !== "bisector"
+    relationKind !== "bisector" &&
+    relationKind !== "path-follow" &&
+    relationKind !== "reflect"
   ) {
     throw new Error("文件包含不支持的构造关系");
   }
@@ -135,8 +164,10 @@ function readShape(value: unknown): Shape {
     throw new Error("构造来源数量不正确");
   }
   const sources: string[] = [];
-  for (const source of value.relation.sources) {
-    sources.push(readString(source, MAX_IDENTIFIER_LENGTH));
+  if (!legacySymmetry) {
+    for (const source of value.relation.sources) {
+      sources.push(readString(source, MAX_IDENTIFIER_LENGTH));
+    }
   }
   const path = readString(value.path, MAX_PATH_LENGTH);
   if (!/^[MLQCHVZASTmlqchvzast0-9eE.,\s+\-]*$/.test(path)) {
@@ -151,7 +182,9 @@ function readShape(value: unknown): Shape {
     throw new Error("文字对齐格式不正确");
   }
   const relation: Relation = { kind: relationKind, sources: sources };
-  readSourceEdges(relation, value.relation.sourceEdges);
+  if (!legacySymmetry) {
+    readSourceEdges(relation, value.relation.sourceEdges);
+  }
   const points = [];
   if (value.points !== undefined) {
     if (!Array.isArray(value.points) || value.points.length > MAX_POLYGON_POINTS) {
@@ -171,12 +204,15 @@ function readShape(value: unknown): Shape {
     relation.offsetX = readNumber(value.relation.offsetX, -MAX_COORDINATE, MAX_COORDINATE);
     relation.offsetY = readNumber(value.relation.offsetY, -MAX_COORDINATE, MAX_COORDINATE);
   }
-  if (relationKind === "point-on-outline") {
+  if (relationKind === "point-on-outline" || relationKind === "path-follow") {
     relation.outlinePosition = readNumber(
       value.relation.outlinePosition,
       -MAX_COORDINATE,
       MAX_COORDINATE
     );
+  }
+  if (relationKind === "path-follow" && value.relation.followTangent !== undefined) {
+    relation.followTangent = readBoolean(value.relation.followTangent);
   }
   if (
     relationKind === "segment" ||
@@ -261,7 +297,144 @@ function readShape(value: unknown): Shape {
       height: readNumber(image.height, 1, MAX_BOARD_SIZE)
     };
   }
+  if (value.gradient !== undefined) {
+    shape.gradient = readGradient(value.gradient);
+  }
+  if (value.lineCap !== undefined) {
+    shape.lineCap = readLineCap(value.lineCap);
+  }
+  if (value.lineJoin !== undefined) {
+    shape.lineJoin = readLineJoin(value.lineJoin);
+  }
+  if (value.shadow !== undefined) {
+    shape.shadow = readShadow(value.shadow);
+  }
+  if (value.startHead !== undefined) {
+    shape.startHead = readArrowHead(value.startHead);
+  }
+  if (value.endHead !== undefined) {
+    shape.endHead = readArrowHead(value.endHead);
+  }
+  if (value.svgAnimation !== undefined) {
+    shape.svgAnimation = readSvgAnimation(value.svgAnimation);
+  }
+  if (value.animationDuration !== undefined) {
+    shape.animationDuration = readNumber(
+      value.animationDuration,
+      MIN_ANIMATION_DURATION,
+      MAX_ANIMATION_DURATION
+    );
+  }
+  if (value.pathNodes !== undefined) {
+    shape.pathNodes = readPathNodes(value.pathNodes);
+  }
+  if (value.pathClosed !== undefined) {
+    shape.pathClosed = readBoolean(value.pathClosed);
+  }
+  if (value.textPathId !== undefined) {
+    shape.textPathId = readString(value.textPathId, MAX_IDENTIFIER_LENGTH);
+  }
+  if (value.symbolId !== undefined) {
+    shape.symbolId = readString(value.symbolId, MAX_IDENTIFIER_LENGTH);
+  }
   return shape;
+}
+
+/** 校验并读取双色渐变配置 */
+function readGradient(value: unknown): GradientFill {
+  if (!isRecord(value) || (value.kind !== "linear" && value.kind !== "radial")) {
+    throw new Error("渐变配置无效");
+  }
+  const startColor = readColor(value.startColor);
+  const endColor = readColor(value.endColor);
+  if (startColor === "none" || endColor === "none") {
+    throw new Error("渐变颜色不能为无填充");
+  }
+  return {
+    kind: value.kind,
+    startColor: startColor,
+    endColor: endColor,
+    angle: readNumber(value.angle, -MAX_ROTATION, MAX_ROTATION)
+  };
+}
+
+/** 校验线帽样式 */
+function readLineCap(value: unknown): LineCapStyle {
+  if (value === "round" || value === "butt" || value === "square") {
+    return value;
+  }
+  throw new Error("线帽样式无效");
+}
+
+/** 校验拐角样式 */
+function readLineJoin(value: unknown): LineJoinStyle {
+  if (value === "round" || value === "miter" || value === "bevel") {
+    return value;
+  }
+  throw new Error("拐角样式无效");
+}
+
+/** 校验线条端头样式 */
+function readArrowHead(value: unknown): ArrowHeadKind {
+  if (
+    value === "none" ||
+    value === "classic" ||
+    value === "triangle" ||
+    value === "hollow-triangle" ||
+    value === "diamond" ||
+    value === "circle"
+  ) {
+    return value;
+  }
+  throw new Error("端头样式无效");
+}
+
+/** 校验阴影参数 */
+function readShadow(value: unknown): ShadowStyle {
+  if (!isRecord(value)) {
+    throw new Error("阴影配置无效");
+  }
+  const color = readColor(value.color);
+  if (color === "none") {
+    throw new Error("阴影颜色无效");
+  }
+  return {
+    color: color,
+    blur: readNumber(value.blur, 0, MAX_SHADOW_BLUR),
+    offsetX: readNumber(value.offsetX, -MAX_SHADOW_OFFSET, MAX_SHADOW_OFFSET),
+    offsetY: readNumber(value.offsetY, -MAX_SHADOW_OFFSET, MAX_SHADOW_OFFSET)
+  };
+}
+
+/** 校验 SVG 动效类型 */
+function readSvgAnimation(value: unknown): SvgAnimationKind {
+  if (value === "none" || value === "draw" || value === "flow") {
+    return value;
+  }
+  throw new Error("动画类型无效");
+}
+
+/** 校验钢笔或路径锚点列表 */
+function readPathNodes(value: unknown): PathNode[] {
+  if (!Array.isArray(value) || value.length > MAX_PATH_NODES) {
+    throw new Error("路径锚点格式无效或数量超限");
+  }
+  const nodes: PathNode[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) {
+      throw new Error("路径锚点格式无效");
+    }
+    nodes.push({
+      x: readNumber(item.x, -MAX_COORDINATE, MAX_COORDINATE),
+      y: readNumber(item.y, -MAX_COORDINATE, MAX_COORDINATE),
+      inX: readNumber(item.inX, -MAX_COORDINATE, MAX_COORDINATE),
+      inY: readNumber(item.inY, -MAX_COORDINATE, MAX_COORDINATE),
+      outX: readNumber(item.outX, -MAX_COORDINATE, MAX_COORDINATE),
+      outY: readNumber(item.outY, -MAX_COORDINATE, MAX_COORDINATE),
+      smooth: readBoolean(item.smooth)
+    });
+  }
+  return nodes;
 }
 
 /** 旧作品未保存线类型时继续按线段读取 */
@@ -368,9 +541,18 @@ function readSourceEdges(relation: Relation, value: unknown): void {
 /** 验证构造依赖的数量、来源类型和顺序，禁止循环或悬空引用 */
 function validateRelations(shapes: Shape[]): void {
   const seen = new Map<string, Shape>();
+  const allIds = new Set<string>();
+  for (const item of shapes) {
+    allIds.add(item.id);
+  }
   for (const shape of shapes) {
     if (shape.id.length === 0 || seen.has(shape.id)) {
       throw new Error("文件包含空编号或重复的对象编号");
+    }
+    if (shape.textPathId !== undefined && shape.textPathId !== "") {
+      if (!allIds.has(shape.textPathId) || shape.textPathId === shape.id) {
+        throw new Error("路径文字引用的目标路径不存在");
+      }
     }
     const relation = shape.relation;
     let required = 2;
@@ -380,7 +562,8 @@ function validateRelations(shapes: Shape[]): void {
     if (
       relation.kind === "midpoint" ||
       relation.kind === "label" ||
-      relation.kind === "point-on-outline"
+      relation.kind === "point-on-outline" ||
+      relation.kind === "path-follow"
     ) {
       required = 1;
     }
@@ -418,11 +601,25 @@ function validateRelations(shapes: Shape[]): void {
       if (first === undefined) {
         throw new Error("缺少构造来源");
       }
+      if (
+        relation.kind === "reflect" &&
+        (second === undefined ||
+          first.id === second.id ||
+          (second.kind !== "point" && second.kind !== "line"))
+      ) {
+        throw new Error("对称需要原图和一条轴线或一个中心点");
+      }
       if (relation.kind === "label" && (first.kind !== "point" || shape.kind !== "text")) {
         throw new Error("顶点文字需要关联一个点");
       }
       if (relation.kind === "point-on-outline") {
         validateAttachedPoint(shape, first);
+      }
+      if (relation.kind === "path-follow") {
+        const position = relation.outlinePosition;
+        if (position === undefined || position < 0 || position > 1 || !canAttachPoint(first)) {
+          throw new Error("沿路径排布的来源或位置无效");
+        }
       }
       const firstIsLine = isConstructionLineSource(relation, first, 0);
       const secondIsLine = isConstructionLineSource(relation, second, 1);
@@ -462,7 +659,7 @@ function validateRelations(shapes: Shape[]): void {
       ) {
         throw new Error("连接线的来源必须是两个图形节点");
       }
-      if (shape.rotation !== 0) {
+      if (shape.rotation !== 0 && relation.kind !== "path-follow" && relation.kind !== "reflect") {
         throw new Error("构造对象不能单独旋转");
       }
     }
@@ -563,6 +760,72 @@ export function parseDocument(text: string): BoardDocument {
       height: readNumber(value.contentBounds.height, 1, MAX_COORDINATE * 2)
     };
   }
+  if (value.symbols !== undefined) {
+    document.symbols = readSymbols(value.symbols);
+  }
+  if (value.pages !== undefined) {
+    document.pages = readPages(value.pages);
+  }
+  if (value.activePageId !== undefined) {
+    document.activePageId = readString(value.activePageId, MAX_IDENTIFIER_LENGTH);
+  }
   convertPointLabels(document);
   return document;
+}
+
+/** 校验并读取自定义组件列表 */
+function readSymbols(value: unknown): BoardSymbol[] {
+  if (!Array.isArray(value) || value.length > MAX_SYMBOLS) {
+    throw new Error("组件库格式无效或数量超限");
+  }
+  const symbols: BoardSymbol[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || !Array.isArray(item.shapes) || item.shapes.length > MAX_SHAPES) {
+      throw new Error("组件定义无效");
+    }
+    const shapes: Shape[] = [];
+    for (const member of item.shapes) {
+      shapes.push(readShape(member));
+    }
+    symbols.push({
+      id: readString(item.id, MAX_IDENTIFIER_LENGTH),
+      name: readString(item.name, MAX_NAME_LENGTH),
+      width: readNumber(item.width, 1, MAX_BOARD_SIZE),
+      height: readNumber(item.height, 1, MAX_BOARD_SIZE),
+      shapes: shapes
+    });
+  }
+  return symbols;
+}
+
+/** 校验并读取多页画板数据 */
+function readPages(value: unknown): BoardPage[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_PAGES) {
+    throw new Error("画板页数无效或超过上限");
+  }
+  const pages: BoardPage[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || !Array.isArray(item.shapes) || item.shapes.length > MAX_SHAPES) {
+      throw new Error("画板页面结构无效");
+    }
+    const background = readColor(item.background);
+    if (background === "none") {
+      throw new Error("画板页面背景色无效");
+    }
+    const shapes: Shape[] = [];
+    for (const shapeItem of item.shapes) {
+      shapes.push(readShape(shapeItem));
+    }
+    validateRelations(shapes);
+    const page: BoardPage = {
+      id: readString(item.id, MAX_IDENTIFIER_LENGTH),
+      name: readString(item.name, MAX_NAME_LENGTH),
+      width: readNumber(item.width, MIN_BOARD_SIZE, MAX_BOARD_SIZE),
+      height: readNumber(item.height, MIN_BOARD_SIZE, MAX_BOARD_SIZE),
+      background: background,
+      shapes: shapes
+    };
+    pages.push(page);
+  }
+  return pages;
 }

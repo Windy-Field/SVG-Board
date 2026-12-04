@@ -6,8 +6,10 @@
   "height": 800,
   "shapes": [
     {
-      "id": "4c81469b-b9fd-4ee7-82d1-1ca9ac697550",
+      "id": "2990d5d3-3028-4ac3-81ad-3bbbc5aed669",
       "kind": "text",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "三角形与中线",
       "x": 180,
       "y": 90,
@@ -44,8 +46,10 @@
       }
     },
     {
-      "id": "a677f57d-c6ca-4b2a-b6db-e3b76870e091",
+      "id": "d345516c-2a8c-4f7b-82fd-aa9a0f8a4f32",
       "kind": "point",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "A",
       "x": 570,
       "y": 240,
@@ -82,8 +86,10 @@
       }
     },
     {
-      "id": "bfe693f2-fdc0-4963-9152-402af2afcf01",
+      "id": "55919d06-ff5f-49ea-9215-3928d7e527ff",
       "kind": "point",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "B",
       "x": 290,
       "y": 570,
@@ -120,8 +126,10 @@
       }
     },
     {
-      "id": "dce23453-a4ef-49fc-ac5f-95fbde08d95b",
+      "id": "abd873e7-2f07-498b-b621-c8ea037dfe86",
       "kind": "point",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "C",
       "x": 890,
       "y": 570,
@@ -158,10 +166,11 @@
       }
     },
     {
-      "id": "0c451be0-e802-49b5-876c-e4713e133204",
+      "id": "4d657b29-925d-4db5-96fd-c61afcfff3f8",
       "kind": "line",
-      "name": "AB",
       "lineType": "straight",
+      "coordinatePoint": false,
+      "name": "AB",
       "x": 570,
       "y": 240,
       "width": -280,
@@ -194,16 +203,17 @@
       "relation": {
         "kind": "segment",
         "sources": [
-          "a677f57d-c6ca-4b2a-b6db-e3b76870e091",
-          "bfe693f2-fdc0-4963-9152-402af2afcf01"
+          "d345516c-2a8c-4f7b-82fd-aa9a0f8a4f32",
+          "55919d06-ff5f-49ea-9215-3928d7e527ff"
         ]
       }
     },
     {
-      "id": "72f69bac-ce7f-47ee-9651-c426badd5e3a",
+      "id": "8295a3b5-f706-463a-bc01-5da60ea08446",
       "kind": "line",
-      "name": "AC",
       "lineType": "straight",
+      "coordinatePoint": false,
+      "name": "AC",
       "x": 570,
       "y": 240,
       "width": 320,
@@ -236,16 +246,17 @@
       "relation": {
         "kind": "segment",
         "sources": [
-          "a677f57d-c6ca-4b2a-b6db-e3b76870e091",
-          "dce23453-a4ef-49fc-ac5f-95fbde08d95b"
+          "d345516c-2a8c-4f7b-82fd-aa9a0f8a4f32",
+          "abd873e7-2f07-498b-b621-c8ea037dfe86"
         ]
       }
     },
     {
-      "id": "5181a53c-5b96-44c2-8a3f-6dd8b0ec60fc",
+      "id": "59c093f6-33b8-4cd2-8eb6-d381c1bf972c",
       "kind": "line",
-      "name": "BC",
       "lineType": "straight",
+      "coordinatePoint": false,
+      "name": "BC",
       "x": 290,
       "y": 570,
       "width": 600,
@@ -278,14 +289,16 @@
       "relation": {
         "kind": "segment",
         "sources": [
-          "bfe693f2-fdc0-4963-9152-402af2afcf01",
-          "dce23453-a4ef-49fc-ac5f-95fbde08d95b"
+          "55919d06-ff5f-49ea-9215-3928d7e527ff",
+          "abd873e7-2f07-498b-b621-c8ea037dfe86"
         ]
       }
     },
     {
-      "id": "5cb9a18a-08d9-459d-b4b5-df91728fa550",
+      "id": "e9af3790-b9fa-4b52-bb24-63fb76711f9f",
       "kind": "point",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "D",
       "x": 590,
       "y": 570,
@@ -319,15 +332,16 @@
       "relation": {
         "kind": "midpoint",
         "sources": [
-          "5181a53c-5b96-44c2-8a3f-6dd8b0ec60fc"
+          "59c093f6-33b8-4cd2-8eb6-d381c1bf972c"
         ]
       }
     },
     {
-      "id": "fd9d53cd-7aed-4c46-8e36-bb75844ee9e7",
+      "id": "73e2401a-d098-45e6-b0bb-2babd78a8104",
       "kind": "line",
-      "name": "AD",
       "lineType": "straight",
+      "coordinatePoint": false,
+      "name": "AD",
       "x": 570,
       "y": 240,
       "width": 20,
@@ -360,14 +374,16 @@
       "relation": {
         "kind": "segment",
         "sources": [
-          "a677f57d-c6ca-4b2a-b6db-e3b76870e091",
-          "5cb9a18a-08d9-459d-b4b5-df91728fa550"
+          "d345516c-2a8c-4f7b-82fd-aa9a0f8a4f32",
+          "e9af3790-b9fa-4b52-bb24-63fb76711f9f"
         ]
       }
     },
     {
-      "id": "ac7500f4-93ce-4d44-94d4-8315b9f78f34",
+      "id": "8cea7fc2-83a3-4338-8498-59186990bc43",
       "kind": "text",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "A",
       "x": 580,
       "y": 204,
@@ -401,15 +417,17 @@
       "relation": {
         "kind": "label",
         "sources": [
-          "a677f57d-c6ca-4b2a-b6db-e3b76870e091"
+          "d345516c-2a8c-4f7b-82fd-aa9a0f8a4f32"
         ],
         "offsetX": 10,
         "offsetY": -36
       }
     },
     {
-      "id": "ff2e7d15-da22-403b-88b3-4291f5b67e68",
+      "id": "5b56ddcb-7e32-4a5a-9116-5067b3c6e0fc",
       "kind": "text",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "B",
       "x": 300,
       "y": 534,
@@ -443,15 +461,17 @@
       "relation": {
         "kind": "label",
         "sources": [
-          "bfe693f2-fdc0-4963-9152-402af2afcf01"
+          "55919d06-ff5f-49ea-9215-3928d7e527ff"
         ],
         "offsetX": 10,
         "offsetY": -36
       }
     },
     {
-      "id": "58b56f5e-33c0-4184-906e-87c6dc7d5f89",
+      "id": "83754f53-d1d5-45aa-87ec-4320b1d887cd",
       "kind": "text",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "C",
       "x": 900,
       "y": 534,
@@ -485,15 +505,17 @@
       "relation": {
         "kind": "label",
         "sources": [
-          "dce23453-a4ef-49fc-ac5f-95fbde08d95b"
+          "abd873e7-2f07-498b-b621-c8ea037dfe86"
         ],
         "offsetX": 10,
         "offsetY": -36
       }
     },
     {
-      "id": "11f3bb06-57e6-4784-a693-b09f2003865c",
+      "id": "f6acf1a3-10e2-4497-a77a-fe3f94dcb3d9",
       "kind": "text",
+      "lineType": "segment",
+      "coordinatePoint": false,
       "name": "D",
       "x": 600,
       "y": 534,
@@ -527,12 +549,13 @@
       "relation": {
         "kind": "label",
         "sources": [
-          "5cb9a18a-08d9-459d-b4b5-df91728fa550"
+          "e9af3790-b9fa-4b52-bb24-63fb76711f9f"
         ],
         "offsetX": 10,
         "offsetY": -36
       }
     }
   ],
+  "background": "#ffffff",
   "description": "# 项目介绍\n\n## 用途\n\n\n## 图示说明\n\n\n## 备注\n\n"
 }

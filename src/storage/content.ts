@@ -1,4 +1,5 @@
 import { createFabricLabel, createFabricShape } from "../canvas/fabric-shapes";
+import { syncActivePage } from "../core/pages";
 import type { BoardDocument, Bounds, Shape } from "../core/types";
 import {
   BOARD_WIDTH,
@@ -23,7 +24,7 @@ export function visualBounds(shapes: Shape[]): Bounds | null {
     }
     // 无限线使用两个方向点决定导出范围，避免把整个数学平面计入尺寸
     const clip = getRotatedBounds(shape);
-    const object = createFabricShape(shape, clip);
+    const object = createFabricShape(shape, clip, shapes);
     const label = createFabricLabel(shape);
     const objects = [object];
     if (label !== null) {
@@ -61,6 +62,7 @@ export function contentBounds(document: BoardDocument): Bounds {
 /** 保存内容外框和少量空白，不移动对象坐标，以免破坏构造关系 */
 export function prepareDocument(document: BoardDocument): BoardDocument {
   const copy = structuredClone(document);
+  syncActivePage(copy);
   const bounds = contentBounds(copy);
   copy.contentBounds = bounds;
   copy.width = Math.min(MAX_BOARD_SIZE, Math.ceil(bounds.width));

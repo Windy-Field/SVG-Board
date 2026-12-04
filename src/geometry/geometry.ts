@@ -5,6 +5,8 @@ import { updateFittedFunction } from "../math/plots";
 import { straightOutlineEdges } from "./outlines";
 import type { OutlineEdge } from "./outlines";
 import { attachedPointPosition } from "./point-attachment";
+import { updatePathFollowRelation } from "./path-layout";
+import { updateSymmetryShape } from "./shape-transforms";
 
 // 小于此长度时按退化几何处理，单位为画布坐标
 const MIN_LENGTH = 0.000001;
@@ -303,6 +305,9 @@ export function updateRelation(document: BoardDocument, shape: Shape): boolean {
   if (first === undefined) {
     return false;
   }
+  if (relation.kind === "reflect") {
+    return second !== undefined && updateSymmetryShape(shape, first, second);
+  }
   if (relation.kind === "point-on-outline") {
     if (relation.outlinePosition === undefined) {
       return false;
@@ -326,6 +331,9 @@ export function updateRelation(document: BoardDocument, shape: Shape): boolean {
     shape.x = first.x + relation.offsetX;
     shape.y = first.y + relation.offsetY;
     return true;
+  }
+  if (relation.kind === "path-follow") {
+    return updatePathFollowRelation(shape, first);
   }
   if (relation.kind === "midpoint") {
     const endpoints = getLinePoints(first);

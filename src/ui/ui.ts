@@ -51,13 +51,16 @@ import {
   DEFAULT_POLYGON_SIDES,
   DEFAULT_STROKE,
   BOARD_WIDTH,
-  BOARD_HEIGHT
+  BOARD_HEIGHT,
+  MAX_ARRAY_COUNT
 } from "../core/model";
 import { AlignLeft, AlignCenter, AlignRight, ChevronDown } from "lucide";
 import { setupArchivePicker } from "./archive-picker";
 import { MAX_NAME_LENGTH, MAX_TEXT_LENGTH, MAX_DESCRIPTION_LENGTH } from "../core/model";
 import { Axis3d, ChartSpline, ChartScatter } from "lucide";
 import { History, Play, Pause, SkipBack, SkipForward } from "lucide";
+import { Shapes, FlipHorizontal2, ListOrdered } from "lucide";
+import { setupComponentPicker } from "./component-picker";
 
 // 日期时间刷新间隔，单位为毫秒
 const CLOCK_INTERVAL = 1000;
@@ -220,7 +223,10 @@ export function refreshIcons(): void {
       Play: Play,
       Pause: Pause,
       SkipBack: SkipBack,
-      SkipForward: SkipForward
+      SkipForward: SkipForward,
+      Shapes: Shapes,
+      FlipHorizontal2: FlipHorizontal2,
+      ListOrdered: ListOrdered
     }
   });
 }
@@ -281,7 +287,8 @@ export function mountInterface(): void {
     { action: "midpoint", label: "中点", icon: "git-commit-horizontal" },
     { action: "parallel", label: "平行线", icon: "equal" },
     { action: "perpendicular", label: "垂线", icon: "plus" },
-    { action: "bisector", label: "角平分线", icon: "angle-bisector" }
+    { action: "bisector", label: "角平分线", icon: "angle-bisector" },
+    { action: "reflect", label: "对称轴", icon: "flip-horizontal-2" }
   ];
   let constructionButtons = "";
   for (const construction of constructions) {
@@ -316,6 +323,7 @@ export function mountInterface(): void {
       <div class="document-heading"><input id="document-name" aria-label="作品名称" maxlength="${MAX_NAME_LENGTH}" /><span id="save-status" role="status"></span></div>
       <div class="header-workspace"><div class="archive-picker"><button type="button" id="archive-select" role="combobox" aria-label="画图存档" aria-haspopup="listbox" aria-expanded="false" aria-controls="archive-options" popovertarget="archive-options"><span id="archive-label"></span>${icon("chevron-down")}</button></div><button type="button" class="icon-button" id="readonly-button" data-action="readonly" aria-label="只读模式" title="只读模式" aria-pressed="false">${icon("lock-keyhole")}</button><button type="button" class="icon-button" id="snap-button" data-action="snap" aria-label="自动吸附" title="自动吸附" aria-pressed="true">${icon("magnet")}</button><button type="button" class="icon-button" id="grid-button" data-action="grid" aria-label="显示网格" title="显示网格" aria-pressed="true">${icon("grid-3x3")}</button>${commandButton("undo", "撤销", "undo-2")}${commandButton("redo", "重做", "redo-2")}</div>
       <div class="file-actions">
+        ${commandButton("open-archive-order", "存档排序", "list-ordered")}
         ${commandButton("new", "新建画板", "plus")}
         ${commandButton("open", "打开作品", "folder-open")}
         ${commandButton("save", "保存项目", "save")}
@@ -324,7 +332,7 @@ export function mountInterface(): void {
       </div>
     </header>
     <main class="workspace">
-      <nav class="tools" aria-label="绘图工具">${toolButtons}<div class="tool-divider"></div><div class="geometry-tools" role="group" aria-label="几何构造">${constructionButtons}</div><div class="tool-divider"></div><label class="toolbar-color" title="新图形描边颜色"><input id="tool-stroke" type="color" value="${DEFAULT_STROKE}" aria-label="新图形描边颜色" /></label></nav>
+      <nav class="tools" aria-label="绘图工具">${toolButtons}<div class="tool-divider"></div><div class="geometry-tools" role="group" aria-label="几何构造">${constructionButtons}</div><div class="tool-divider"></div><button type="button" id="component-picker-button" class="tool-button" popovertarget="component-picker" aria-controls="component-picker" aria-expanded="false" aria-label="组件库" title="组件库">${icon("shapes")}<span class="tool-more" aria-hidden="true"></span></button><div class="tool-divider"></div><label class="toolbar-color" title="新图形描边颜色"><input id="tool-stroke" type="color" value="${DEFAULT_STROKE}" aria-label="新图形描边颜色" /></label></nav>
       <section id="canvas-host" class="canvas-host" aria-label="画布工作区"><span class="canvas-label">无限画布</span></section>
       <button type="button" class="icon-button inspector-toggle" id="inspector-button" data-action="toggle-inspector" aria-label="说明" title="说明" aria-pressed="true" aria-expanded="true" aria-controls="inspector">${icon("book-open")}</button>
       <aside class="inspector" id="inspector" aria-label="说明">
@@ -352,9 +360,14 @@ export function mountInterface(): void {
     <dialog id="text-dialog" aria-labelledby="text-title"><form id="text-form"><div class="dialog-heading"><h2 id="text-title">编辑文字</h2>${commandButton("close-text", "关闭文字编辑", "x")}</div><label for="text-value">文字内容</label><textarea id="text-value" rows="5" maxlength="${MAX_TEXT_LENGTH}" autofocus></textarea><p id="text-error" class="dialog-feedback" data-state="error" role="status"></p><div class="dialog-actions"><button type="button" data-action="close-text">取消</button><button type="submit" class="primary-button">保存文字</button></div></form></dialog>
     <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-archive-name"><div class="dialog-heading"><h2 id="delete-title">删除存档</h2>${commandButton("cancel-delete", "取消删除", "x")}</div><p id="delete-archive-name"></p><p>此操作无法撤销</p><p id="delete-error" class="dialog-feedback" data-state="error" role="status"></p><div class="dialog-actions"><button type="button" data-action="cancel-delete" autofocus>取消</button><button type="button" class="danger-button" data-action="confirm-delete">删除存档</button></div></dialog>
     <div id="tool-menu" class="tool-menu" popover="manual" role="group" aria-label="工具模式"></div>
+    <section id="component-picker" class="component-picker" popover="auto" aria-label="组件库"></section>
     <div id="archive-options" class="archive-options" popover="auto" role="listbox" aria-label="画图存档选项"></div>
+    <dialog id="archive-order-dialog" aria-labelledby="archive-order-title"><div class="dialog-heading"><h2 id="archive-order-title">存档排序</h2>${commandButton("close-archive-order", "关闭存档排序", "x")}</div><ol id="archive-order-list" class="archive-order-list"></ol></dialog>
+    <dialog id="symbol-dialog" aria-labelledby="symbol-title"><form id="symbol-form"><div class="dialog-heading"><h2 id="symbol-title">存为组件</h2>${commandButton("close-symbol", "取消保存组件", "x")}</div><label for="symbol-name">组件名称</label><input id="symbol-name" maxlength="${MAX_NAME_LENGTH}" required autofocus /><p id="symbol-error" class="dialog-feedback" data-state="error" role="status"></p><div class="dialog-actions"><button type="submit" class="primary-button">保存组件</button></div></form></dialog>
+    <input id="symbol-file" type="file" accept=".svg,image/svg+xml" hidden />
     <dialog id="polygon-dialog"><form id="polygon-form"><div class="dialog-heading"><h2>正多边形</h2>${commandButton("close-polygon", "关闭多边形设置", "x")}</div><label for="polygon-sides">边数</label><input id="polygon-sides" type="number" min="${MIN_POLYGON_SIDES}" max="${MAX_REGULAR_SIDES}" step="1" value="${DEFAULT_POLYGON_SIDES}" /><div class="dialog-actions"><button type="submit" class="primary-button">开始绘制</button></div></form></dialog>
-    <dialog id="export-dialog" aria-labelledby="export-title"><div class="dialog-heading"><h2 id="export-title">导出作品</h2>${commandButton("close-export", "关闭导出", "x")}</div><div id="export-preview" class="export-preview"></div><p id="export-status" class="dialog-feedback" role="status"></p><div class="dialog-actions"><button type="button" data-action="export-project">导出项目</button><button type="button" data-action="export-svg">导出 SVG</button><button type="button" class="primary-button" data-action="export-png">导出 PNG</button></div></dialog>
+    <dialog id="array-dialog" aria-labelledby="array-title"><form id="array-form"><div class="dialog-heading"><h2 id="array-title">阵列复制</h2>${commandButton("close-array", "关闭阵列设置", "x")}</div><label for="array-mode">阵列方式</label><select id="array-mode"><option value="grid">网格阵列</option><option value="polar">环形阵列</option></select><div id="array-grid-fields"><div class="property-grid"><label class="property-field"><span>行数</span><input id="array-rows" type="number" min="1" max="${MAX_ARRAY_COUNT}" step="1" value="2" /></label><label class="property-field"><span>列数</span><input id="array-columns" type="number" min="1" max="${MAX_ARRAY_COUNT}" step="1" value="3" /></label><label class="property-field"><span>水平间距</span><input id="array-gap-x" type="number" min="-2000" max="2000" step="1" value="24" /></label><label class="property-field"><span>垂直间距</span><input id="array-gap-y" type="number" min="-2000" max="2000" step="1" value="24" /></label></div></div><div id="array-polar-fields" hidden><div class="property-grid"><label class="property-field"><span>复制份数</span><input id="array-count" type="number" min="2" max="${MAX_ARRAY_COUNT}" step="1" value="6" /></label><label class="property-field"><span>环绕半径</span><input id="array-radius" type="number" min="0" max="5000" step="1" value="120" /></label></div></div><div class="dialog-actions"><button type="button" data-action="close-array">取消</button><button type="submit" class="primary-button">生成阵列</button></div></form></dialog>
+    <dialog id="export-dialog" aria-labelledby="export-title"><div class="dialog-heading"><h2 id="export-title">导出作品</h2>${commandButton("close-export", "关闭导出", "x")}</div><div id="export-preview" class="export-preview"></div><p id="export-status" class="dialog-feedback" role="status"></p><div class="dialog-actions"><button type="button" data-action="export-project">导出项目</button><button type="button" data-action="copy-svg">复制 SVG</button><button type="button" data-action="export-svg">导出 SVG</button><button type="button" data-action="export-animated-svg">导出动态 SVG</button><button type="button" class="primary-button" data-action="export-png">导出 PNG</button></div></dialog>
     <dialog id="replay-dialog" aria-labelledby="replay-title"><div class="dialog-heading"><h2 id="replay-title">编辑回放</h2>${commandButton("replay-close", "关闭回放", "x")}</div><div id="replay-preview" class="export-preview"><img id="replay-image" alt="编辑步骤预览" /></div><div class="replay-controls"><div class="replay-buttons">${commandButton("replay-previous", "上一步", "skip-back")}${commandButton("replay-play", "播放回放", "play")}${commandButton("replay-pause", "暂停回放", "pause")}${commandButton("replay-next", "下一步", "skip-forward")}</div><input id="replay-position" type="range" min="0" step="1" aria-label="回放进度" /><output id="replay-step" for="replay-position"></output></div><p id="replay-error" class="dialog-feedback" data-state="error" role="status"></p></dialog>
   `;
   refreshIcons();
@@ -364,6 +377,7 @@ export function mountInterface(): void {
   window.setInterval(updateClock, CLOCK_INTERVAL);
   setupToolGroups();
   setupArchivePicker();
+  setupComponentPicker();
 }
 
 /** 验证工具名，仅将已知工具交给画布 */

@@ -1,16 +1,14 @@
 # Third-Party Notices
 
-项目使用 Fabric.js、Flatten.js（包括 interval-tree）、Lucide、Marked、DOMPurify，以及下列数学计算库
+SVG-Board 的画布渲染、路径布尔计算、图标展示与安全过滤分别基于 Fabric.js、Flatten.js（含 interval-tree）、Lucide、Marked 与 DOMPurify，同时借助下列数学计算库完成坐标与函数绘图。
 
-数学绘图使用以下项目。发布包在 `licenses/dependencies/` 中保留运行时依赖的许可和署名原文
+其中数学表达式计算与曲线拟合用到了以下三个开源库，正式发布包的 `licenses/dependencies/` 目录里随附了全部运行时依赖的许可与署名原文：
 
-- mathjs 15.2.0，Apache-2.0，https://github.com/josdejong/mathjs，用于表达式解析、编译与求值
-- ml-regression-polynomial 4.0.0，MIT，https://github.com/mljs/regression-polynomial，用于线性和多项式最小二乘拟合
-- d3-array 3.2.5，ISC，https://github.com/d3/d3-array，用于计算坐标轴刻度和比例尺，使它们随缩放调整
+- mathjs 15.2.0（Apache-2.0，https://github.com/josdejong/mathjs）：负责解析、编译并求值单变量数学表达式
+- ml-regression-polynomial 4.0.0（MIT，https://github.com/mljs/regression-polynomial）：负责计算线性及高阶多项式最小二乘拟合
+- d3-array 3.2.5（ISC，https://github.com/d3/d3-array）：负责计算随画布缩放动态变化的坐标轴刻度与比例尺分度
 
-Marked 18.2.0 用于解析 Markdown，采用 MIT 许可，并包含 Markdown 的 BSD 声明。项目地址：[https://github.com/markedjs/marked](https://github.com/markedjs/marked)。完整许可位于发布包的 `licenses/marked-LICENSE` 和开发目录的 `node_modules/marked/LICENSE`
-
-DOMPurify 3.4.18 用于过滤 Markdown 预览中的不安全内容，可选用 Apache-2.0 或 MPL-2.0 许可，本项目采用 Apache-2.0。项目地址：[https://github.com/cure53/DOMPurify](https://github.com/cure53/DOMPurify)。完整许可位于发布包的 `licenses/dompurify-LICENSE` 和开发目录的 `node_modules/dompurify/LICENSE`
+项目说明的 Markdown 解析由 Marked 18.2.0 提供（MIT 许可并包含 Markdown 的 BSD 声明，项目地址 [https://github.com/markedjs/marked](https://github.com/markedjs/marked)），预览 HTML 安全过滤由 DOMPurify 3.4.18 提供（项目采用其双许可中的 Apache-2.0 许可，地址 [https://github.com/cure53/DOMPurify](https://github.com/cure53/DOMPurify)）。两者的完整许可原文保存在发布包的 `licenses/marked-LICENSE` 与 `licenses/dompurify-LICENSE` 中（本地开发时对应 `node_modules/` 下同名许可文件）。
 
 ## Fabric.js 7.4.0
 

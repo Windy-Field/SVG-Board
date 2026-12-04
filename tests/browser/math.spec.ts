@@ -1,4 +1,4 @@
-import { testArtifact } from "./helpers";
+import { testArtifact, useDownloadSave } from "./helpers";
 import { chromium, expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { createDocument, createShape } from "../../src/core/model";
@@ -283,6 +283,7 @@ async function checkPanning(page: Page): Promise<void> {
   await page.mouse.move(center.x + 80, center.y + 30, { steps: 6 });
   await page.mouse.up();
   expect(Number(await canvas.getAttribute("data-view-x"))).toBeCloseTo(before + 80, 1);
+  await useDownloadSave(page);
   await page.getByRole("button", { name: "保存项目", exact: true }).click();
   expect((await saved(page)).shapes[0].x).toBe(400);
   await page.getByRole("button", { name: "矩形", exact: true }).click();

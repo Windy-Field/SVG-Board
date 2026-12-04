@@ -1,12 +1,14 @@
-/* 文字配置栏的统一尺寸，控制按钮和字体菜单分开排布 */
+/* 画布浮动文字配置栏与字体选择菜单尺寸参数 */
 :root {
-  /* 文字工具的按钮和输入框高度 */
+  /* 文字工具的按钮和输入框高度，单位为像素 */
   --text-control-size: 32px;
-  /* 字体菜单触发按钮宽度 */
-  --text-font-width: 112px;
-  /* 字体弹出菜单宽度 */
-  --text-menu-width: 192px;
-  /* 字体弹出菜单的最大高度 */
+  /* 字体菜单触发按钮宽度，单位为像素 */
+  --text-font-width: 114px;
+  /* 字号数字输入框宽度，单位为像素 */
+  --text-size-input-width: 56px;
+  /* 字体弹出菜单宽度，单位为像素 */
+  --text-menu-width: 196px;
+  /* 字体弹出菜单最大高度，单位为像素 */
   --text-menu-height: 280px;
 }
 
@@ -18,100 +20,121 @@
   align-items: center;
   gap: 6px;
   width: max-content;
-  max-width: calc(100% - 16px);
+  max-width: calc(100% - var(--space-lg));
   padding: 6px;
   border: 1px solid var(--color-rule);
-  border-radius: 6px;
-  background: var(--color-paper);
-  box-shadow: 0 3px 12px var(--color-backdrop);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-glass);
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-md);
 }
+
 .text-format-group {
   display: flex;
   align-items: center;
   gap: 2px;
 }
+
 .text-format-group + .text-format-group {
   padding-left: 6px;
   border-left: 1px solid var(--color-rule);
 }
+
 .text-toolbar button,
 .text-toolbar input:not([type="hidden"]) {
   height: var(--text-control-size);
   margin: 0;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-control);
   background: transparent;
   font-size: 14px;
   flex-shrink: 0;
 }
+
 .text-toolbar button {
   width: var(--text-control-size);
   display: grid;
   place-items: center;
   padding: 0;
 }
+
 .text-toolbar button[aria-pressed="true"] {
   color: var(--color-accent);
   background: var(--color-selected);
 }
+
 .text-toolbar #font-menu-button {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-sm);
   width: var(--text-font-width);
-  padding: 0 8px;
+  padding: 0 var(--space-sm);
 }
+
 #font-menu-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .text-toolbar input[type="number"] {
-  width: 56px;
-  padding: 0 4px 0 8px;
+  width: var(--text-size-input-width);
+  padding: 0 var(--space-xs) 0 var(--space-sm);
   border-color: var(--color-rule);
   background: var(--color-paper);
 }
+
 .text-toolbar input[type="color"] {
   width: var(--text-control-size);
   padding: 6px;
   cursor: pointer;
 }
+
 .text-toolbar svg {
   width: 18px;
   height: 18px;
 }
+
 .font-menu {
   position: fixed;
   margin: 0;
   width: var(--text-menu-width);
   max-height: var(--text-menu-height);
   overflow: auto;
-  padding: 5px;
+  padding: 6px;
   border: 1px solid var(--color-rule);
-  border-radius: 6px;
-  background: var(--color-paper);
-  box-shadow: 0 4px 16px var(--color-backdrop);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-glass);
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-md);
 }
+
 .font-menu:popover-open {
   display: grid;
   gap: 2px;
 }
+
 .font-menu button {
   min-height: 34px;
   padding: 6px 10px;
   border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
   text-align: left;
-  font-size: 15px;
+  font-size: var(--text-md);
 }
+
 .font-menu button[aria-checked="true"] {
   color: var(--color-accent);
   background: var(--color-selected);
+  font-weight: 600;
 }
+
 @media (max-width: 45rem) {
   .text-toolbar {
-    gap: 4px;
+    gap: var(--compact-gap);
   }
+
   .text-format-group + .text-format-group {
     padding-left: 0;
     border-left: 0;

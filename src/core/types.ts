@@ -23,6 +23,7 @@ export type Tool =
   | "circle"
   | "ray"
   | "straight"
+  | "pen"
   | "coordinate-point"
   | "fit"
   | ConstructionTool;
@@ -39,7 +40,69 @@ export type RelationKind =
   | "bisector"
   | "fit"
   | "point-on-outline"
-  | "label";
+  | "label"
+  | "path-follow"
+  | "reflect"
+  | "symbol-instance";
+
+/** 渐变填充配置，支持线性和径向两种方向 */
+export interface GradientFill {
+  kind: "linear" | "radial";
+  startColor: string;
+  endColor: string;
+  angle: number;
+}
+
+/** 描边端点样式 */
+export type LineCapStyle = "round" | "butt" | "square";
+
+/** 描边拐角连接样式 */
+export type LineJoinStyle = "round" | "miter" | "bevel";
+
+/** 线条起止点允许的端头样式 */
+export type ArrowHeadKind =
+  "none" | "classic" | "triangle" | "hollow-triangle" | "diamond" | "circle";
+
+/** 图形投影样式配置 */
+export interface ShadowStyle {
+  color: string;
+  blur: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+/** 导出或预览时使用的 SVG 动效类型 */
+export type SvgAnimationKind = "none" | "draw" | "flow";
+
+/** 钢笔与矢量路径上的单个锚点及其左右贝塞尔控制柄，坐标相对于图形局部外框 */
+export interface PathNode {
+  x: number;
+  y: number;
+  inX: number;
+  inY: number;
+  outX: number;
+  outY: number;
+  smooth: boolean;
+}
+
+/** 复用的自定义矢量组件定义 */
+export interface BoardSymbol {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  shapes: Shape[];
+}
+
+/** 多页画板中的单个页面内容 */
+export interface BoardPage {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  background: string;
+  shapes: Shape[];
+}
 
 /** 保存函数解析式、绘制范围和拟合阶数，系数按常数项到最高次项排列 */
 export interface FunctionDefinition {
@@ -68,6 +131,7 @@ export interface Relation {
   offsetY?: number;
   startOffset?: number;
   endOffset?: number;
+  followTangent?: boolean;
 }
 
 /** 保存一个可编辑对象，线段使用起点位置与带正负号的宽高表示方向 */
@@ -109,6 +173,18 @@ export interface Shape {
   layer: number;
   path: string;
   relation: Relation;
+  gradient?: GradientFill;
+  lineCap?: LineCapStyle;
+  lineJoin?: LineJoinStyle;
+  shadow?: ShadowStyle;
+  startHead?: ArrowHeadKind;
+  endHead?: ArrowHeadKind;
+  svgAnimation?: SvgAnimationKind;
+  animationDuration?: number;
+  pathNodes?: PathNode[];
+  pathClosed?: boolean;
+  textPathId?: string;
+  symbolId?: string;
 }
 
 /** 保留不能拆解的 SVG 源文件与原始显示尺寸 */
@@ -129,6 +205,9 @@ export interface BoardDocument {
   description: string;
   background: string;
   contentBounds?: Bounds;
+  symbols?: BoardSymbol[];
+  pages?: BoardPage[];
+  activePageId?: string;
 }
 
 /** 记录画布视口，平移和缩放不改变作品中的对象坐标 */

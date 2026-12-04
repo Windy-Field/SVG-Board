@@ -4,12 +4,20 @@ import "../styles/motion.css";
 import "../styles/selects.css";
 import "../styles/text-toolbar.css";
 import "../styles/archive-picker.css";
+import "../styles/component-picker.css";
 import "../styles/math-tools.css";
 import { BoardCanvas } from "../canvas/canvas";
 import { arrangeShapes, changeLayers, deleteShapes, pasteShapes } from "../core/commands";
 import { constructSelection, expandConstructionSelection } from "../core/construction-batch";
 import { parseDocument, STORAGE_KEY } from "../storage/document";
 import { openProject } from "../storage/files";
+import { cancelledFilePicker, chooseProjectFile, writeProjectFile } from "../storage/project-file";
+import microprogramSvg from "../../examples/microprogram-control.svg?raw";
+import {
+  copyTextToClipboard,
+  createCleanSvg,
+  parseSvgSnippetToShapes
+} from "../storage/svg-snippets";
 import { updateRelations } from "../geometry/geometry";
 import { slideAttachedPoint } from "../geometry/point-attachment";
 import { applyProperty, renderProperties, updateRangeValue } from "../ui/inspector";
@@ -17,6 +25,7 @@ import { renderObjects } from "../ui/object-manager";
 import {
   createDocument,
   findShape,
+  getRotatedBounds,
   History,
   isDependent,
   MAX_SHAPES,
@@ -33,7 +42,8 @@ import { createFabricShape } from "../canvas/fabric-shapes";
 import { addPointLabel } from "../objects/point-labels";
 import { detachLabel } from "../objects/shape-labels";
 import { syncLiveEntry } from "./live-entry";
-import { renderArchivePicker } from "../ui/archive-picker";
+import { renderArchiveOrder, renderArchivePicker } from "../ui/archive-picker";
+import { closeComponentPicker, renderCustomComponents } from "../ui/component-picker";
 import { validConstructionSources } from "../geometry/construction-tools";
 import { openMathDialog, setupMathDialogs } from "../ui/math-dialogs";
 import { axisStep } from "../canvas/axes";
@@ -42,6 +52,31 @@ import { refreshIcons } from "../ui/ui";
 import { handleExportAction, setupExportDialog } from "../ui/export-dialog";
 import { handleReplayAction, openReplay, setupReplay } from "../ui/replay";
 import { hideMessage, notify, notifyConstruction } from "../ui/feedback";
+import { applyBooleanOperation } from "../geometry/boolean-ops";
+import {
+  convertShapeToPath,
+  insertPathNode,
+  removePathNode,
+  togglePathClosed,
+  togglePathSmooth
+} from "../geometry/paths";
+import { smoothShapePath } from "../geometry/path-smoothing";
+import {
+  insertBuiltinIcon,
+  insertSymbolInstance,
+  removeSymbol,
+  saveSelectionAsSymbol,
+  syncSymbolFromSelection
+} from "../objects/symbols";
+import { addBoardPage, deleteBoardPage, switchBoardPage } from "../core/pages";
+import {
+  createGridArray,
+  createPolarArray,
+  createSymmetryCopies,
+  flipShapes,
+  isSymmetryReference
+} from "../geometry/shape-transforms";
+import { arrangeSelectionOnPath, bindTextToPath } from "../geometry/path-layout";
 
 // 自动保存等待时间，单位为毫秒
 const AUTOSAVE_DELAY = 300;
@@ -59,6 +94,9 @@ let needsSave = false;
 let archives: Archives;
 let deleteArchiveId = "";
 let previousSelection = "";
+const localProjectFiles = new Map<string, FileSystemFileHandle>();
+let writingProject = false;
+let choosingSymmetry = false;
 
 /** 将未知异常转换为可显示的错误文字 */
 function errorMessage(error: unknown): string {
@@ -109,7 +147,7 @@ function saveLocal(): boolean {
     const saved = prepareDocument(board.document);
     const text = JSON.stringify(saved);
     parseDocument(text);
-    archives.save(saved);
+    archives.save(saved, new Set(localProjectFiles.keys()));
     needsSave = false;
     syncLeaveWarning();
     // 旧版恢复键仍供兼容使用，写入失败不影响已经保存的存档
@@ -125,7 +163,7 @@ function saveLocal(): boolean {
     needsSave = true;
     syncLeaveWarning();
     getElement("save-status").textContent = "保存失败";
-    notify("保存失败，当前作品仍在画板上，请导出项目备份", "error");
+    notify("保存失败，请导出项目备份", "error");
     return false;
   }
 }
@@ -150,6 +188,7 @@ function refreshPanels(): void {
   if (selected.length > 0) {
     getElement("selection-count").textContent = "已选择 " + selected.length;
   }
+  renderCustomComponents(board.document.symbols);
   renderProperties(board.document, selected);
   updateDescription(board.document.description, board.readOnly);
   refreshTextToolbar();
@@ -220,6 +259,9 @@ function chooseTool(tool: string): void {
   if (!isTool(tool)) {
     return;
   }
+  choosingSymmetry = false;
+  board.setSymmetryReferenceSelection(false);
+  refreshSymmetryButton();
   if (tool === "polygon") {
     getDialog("polygon-dialog").showModal();
     return;
@@ -246,7 +288,8 @@ function refreshToolButtons(tool: Tool): void {
       tool === "straight" ||
       tool === "arrow" ||
       tool === "connector" ||
-      tool === "curve")
+      tool === "curve" ||
+      tool === "pen")
   ) {
     lines.setAttribute("aria-pressed", "true");
   }
@@ -269,6 +312,54 @@ function refreshToolButtons(tool: Tool): void {
   for (const button of document.querySelectorAll('[data-action^="construct-"]')) {
     const method = (button.getAttribute("data-action") || "").replace("construct-", "");
     button.setAttribute("aria-pressed", String(method === tool));
+  }
+  refreshSymmetryButton();
+}
+
+/** 单独标记等候多选的对称工具，其他工具仍用画布模式表示状态 */
+function refreshSymmetryButton(): void {
+  const button = document.querySelector('[data-action="construct-reflect"]');
+  if (button !== null) {
+    button.setAttribute("aria-pressed", String(choosingSymmetry));
+  }
+}
+
+/** 切换一个参考对象的选中位置，使刚点的轴线或中心排在末尾 */
+function handleSymmetryReferenceClick(id: string): void {
+  const shape = findShape(board.document, id);
+  if (shape === undefined || shape.hidden) {
+    return;
+  }
+  if (!isSymmetryReference(shape)) {
+    notify("对称轴请选择直线或几何点");
+    return;
+  }
+  const selectedIds: string[] = [];
+  for (const selectedId of board.selectedIds) {
+    if (selectedId !== id) {
+      selectedIds.push(selectedId);
+    }
+  }
+  selectedIds.push(id);
+  board.selectedIds = selectedIds;
+  choosingSymmetry = false;
+  board.setSymmetryReferenceSelection(false);
+  refreshSymmetryButton();
+  board.render();
+  refreshPanels();
+  completeSymmetrySelection();
+}
+
+/** 参考对象点选完成后创建对称副本 */
+function completeSymmetrySelection(): void {
+  const selected = board.getSelectedShapes();
+  try {
+    board.selectedIds = createSymmetryCopies(board.document, selected);
+    board.render();
+    commit();
+    notify("已生成 " + board.selectedIds.length + " 个对称对象");
+  } catch (error) {
+    notify(errorMessage(error), "error");
   }
 }
 
@@ -373,9 +464,13 @@ async function handleFileChange(): Promise<void> {
     if (board.readOnly || !saveBeforeLeaving()) {
       return;
     }
-    replaceDocument(document);
+    if (localProjectFiles.has(archives.active)) {
+      archiveOpenedProject(document);
+    } else {
+      replaceDocument(document);
+    }
     if (document.shapes.length === 1 && document.shapes[0].kind === "svg-image") {
-      notify("已打开「" + document.name + "」，保留为可整体编辑的 SVG 图像", "success");
+      notify("已作为整图导入 SVG", "success");
       return;
     }
     notify("已打开「" + document.name + "」", "success");
@@ -383,6 +478,95 @@ async function handleFileChange(): Promise<void> {
     notify("打开失败：" + errorMessage(error), "error");
   } finally {
     input.value = "";
+  }
+}
+
+/** 通过系统选择器打开项目；SVG 作为导入素材，不覆盖原文件 */
+async function openLocalProject(): Promise<void> {
+  try {
+    const handle = await chooseProjectFile();
+    if (handle === undefined) {
+      getInput("file-input").click();
+      return;
+    }
+    const file = await handle.getFile();
+    const project = await openProject(file);
+    if (board.readOnly || !saveBeforeLeaving()) {
+      return;
+    }
+    let existingId = "";
+    if (!file.name.toLowerCase().endsWith(".svg")) {
+      existingId = await findOpenFileId(handle);
+    }
+    archiveOpenedProject(project, existingId);
+    if (!file.name.toLowerCase().endsWith(".svg")) {
+      localProjectFiles.set(archives.active, handle);
+    }
+    notify("已打开「" + project.name + "」", "success");
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "SecurityError") {
+      getInput("file-input").click();
+      return;
+    }
+    if (!cancelledFilePicker(error)) {
+      notify("打开失败：" + errorMessage(error), "error");
+    }
+  }
+}
+
+/** 用文件句柄辨认已打开的项目，不靠文件名或画板内容猜测 */
+async function findOpenFileId(handle: FileSystemFileHandle): Promise<string> {
+  for (const entry of localProjectFiles) {
+    if (await handle.isSameEntry(entry[1])) {
+      return entry[0];
+    }
+  }
+  return "";
+}
+
+/** 打开文件时另建或复用内容相同的存档，避免覆盖原先打开的作品 */
+function archiveOpenedProject(project: BoardDocument, existingId = ""): void {
+  const fileIds = new Set(localProjectFiles.keys());
+  let saved = project;
+  if (existingId === "") {
+    saved = archives.create(project, fileIds);
+  } else {
+    archives.open(existingId);
+    archives.save(project, fileIds);
+  }
+  board.setDocument(saved);
+  history.reset(saved);
+  board.fit();
+  refreshPanels();
+}
+
+/** 显式保存写入磁盘，浏览器存档仍负责自动恢复 */
+async function saveLocalProjectFile(): Promise<void> {
+  if (writingProject) {
+    return;
+  }
+  writingProject = true;
+  const active = archives.active;
+  const project = board.document;
+  try {
+    const handle = await writeProjectFile(project, localProjectFiles.get(active));
+    if (handle !== undefined) {
+      if (archives.find(active) !== undefined) {
+        localProjectFiles.set(active, handle);
+      }
+      notify("已保存到本地文件", "success");
+    } else {
+      notify("已下载项目文件", "success");
+    }
+    if (board.document === project) {
+      saveLocal();
+    }
+  } catch (error) {
+    if (!cancelledFilePicker(error)) {
+      notify("文件保存失败：" + errorMessage(error), "error");
+    }
+  } finally {
+    writingProject = false;
   }
 }
 
@@ -417,6 +601,11 @@ async function handleClick(event: MouseEvent): Promise<void> {
   }
   const layer = event.target.closest("[data-object-select]");
   const archive = event.target.closest("[data-archive-value]");
+  const moveArchive = event.target.closest("[data-move-archive]");
+  if (moveArchive instanceof HTMLButtonElement && !moveArchive.disabled) {
+    moveArchiveItem(moveArchive);
+    return;
+  }
   if (archive instanceof HTMLButtonElement) {
     const id = archive.dataset.archiveValue || "";
     const menu = getElement("archive-options");
@@ -468,6 +657,98 @@ async function handleClick(event: MouseEvent): Promise<void> {
     }
     return;
   }
+  const insertIcon = event.target.closest("[data-insert-icon]");
+  if (insertIcon instanceof HTMLButtonElement) {
+    if (board.readOnly) {
+      return;
+    }
+    try {
+      const view = board.viewBounds();
+      const center = { x: view.x + view.width / 2, y: view.y + view.height / 2 };
+      const created = insertBuiltinIcon(
+        board.document,
+        insertIcon.dataset.insertIcon || "",
+        center,
+        board.stroke
+      );
+      closeComponentPicker(true);
+      board.selectedIds = [];
+      for (const shape of created) {
+        board.selectedIds.push(shape.id);
+      }
+      board.render();
+      commit();
+      notify("已插入组件", "success");
+    } catch (error) {
+      notify(errorMessage(error), "error");
+    }
+    return;
+  }
+  const insertSymbol = event.target.closest("[data-insert-symbol]");
+  if (insertSymbol instanceof HTMLButtonElement) {
+    if (board.readOnly) {
+      return;
+    }
+    try {
+      const view = board.viewBounds();
+      const center = { x: view.x + view.width / 2, y: view.y + view.height / 2 };
+      const inserted = insertSymbolInstance(
+        board.document,
+        insertSymbol.dataset.insertSymbol || "",
+        center
+      );
+      closeComponentPicker(true);
+      board.selectedIds = [];
+      for (const shape of inserted) {
+        board.selectedIds.push(shape.id);
+      }
+      board.render();
+      commit();
+      notify("已插入组件", "success");
+    } catch (error) {
+      notify(errorMessage(error), "error");
+    }
+    return;
+  }
+  const deleteSymbol = event.target.closest("[data-delete-symbol]");
+  if (deleteSymbol instanceof HTMLButtonElement) {
+    if (board.readOnly) {
+      return;
+    }
+    if (removeSymbol(board.document, deleteSymbol.dataset.deleteSymbol || "")) {
+      board.render();
+      commit();
+      notify("已删除组件");
+    }
+    return;
+  }
+  const pageButton = event.target.closest("[data-page-id]");
+  if (pageButton instanceof HTMLButtonElement) {
+    if (switchBoardPage(board.document, pageButton.dataset.pageId || "")) {
+      board.setDocument(board.document);
+      board.fit();
+      if (!board.readOnly) {
+        commit();
+      } else {
+        refreshPanels();
+      }
+      notify("已切换画板页面");
+    }
+    return;
+  }
+  const deletePageButton = event.target.closest("[data-delete-page]");
+  if (deletePageButton instanceof HTMLButtonElement) {
+    if (board.readOnly) {
+      return;
+    }
+    if (deleteBoardPage(board.document, deletePageButton.dataset.deletePage || "")) {
+      board.setDocument(board.document);
+      board.fit();
+      commit();
+      notify("已删除画板页面");
+    }
+    return;
+  }
   const button = event.target.closest("[data-action]");
   if (button === null || (button instanceof HTMLButtonElement && button.disabled)) {
     return;
@@ -482,24 +763,22 @@ async function handleClick(event: MouseEvent): Promise<void> {
 /** 执行文件与视图命令，作品对象操作交给单独函数 */
 async function executeAction(action: string): Promise<void> {
   if (board.readOnly && !isViewAction(action)) {
-    notify("只读模式下无法修改作品");
+    notify("当前为只读模式");
     return;
   }
   if (action === "new") {
     if (!saveBeforeLeaving()) {
       return;
     }
-    board.setDocument(archives.create(createDocument()));
+    board.setDocument(archives.create(createDocument(), new Set(localProjectFiles.keys())));
     history.reset(board.document);
     board.fit();
     commit();
     notify("已打开空白画板", "success");
   } else if (action === "open") {
-    getInput("file-input").click();
+    await openLocalProject();
   } else if (action === "save") {
-    if (saveLocal()) {
-      notify("已保存到此浏览器", "success");
-    }
+    await saveLocalProjectFile();
   } else if (action === "delete-archive") {
     requestDeleteArchive(archives.active);
   } else if (action === "cancel-delete") {
@@ -514,6 +793,7 @@ async function executeAction(action: string): Promise<void> {
       return;
     }
     dialog.close();
+    localProjectFiles.delete(deleteArchiveId);
     if (next !== null) {
       board.setDocument(next);
       history.reset(next);
@@ -534,6 +814,15 @@ async function executeAction(action: string): Promise<void> {
     } else {
       notify("已恢复编辑");
     }
+  } else if (action === "open-archive-order") {
+    renderArchiveOrder(archives.items, "");
+    getDialog("archive-order-dialog").showModal();
+  } else if (action === "close-archive-order") {
+    getDialog("archive-order-dialog").close();
+  } else if (action === "import-symbol") {
+    getInput("symbol-file").click();
+  } else if (action === "close-symbol") {
+    getDialog("symbol-dialog").close();
   } else if (action === "undo" || action === "redo") {
     let snapshot: string | null = null;
     if (action === "redo") {
@@ -545,11 +834,7 @@ async function executeAction(action: string): Promise<void> {
       board.setDocument(parseDocument(snapshot));
       scheduleSave();
       refreshPanels();
-      if (action === "undo") {
-        notify("已撤销上一步");
-      } else {
-        notify("已重做上一步");
-      }
+      hideMessage();
     }
   } else if (action === "zoom-in") {
     board.zoomTo(board.viewport.zoom * ZOOM_BUTTON_FACTOR);
@@ -588,6 +873,20 @@ async function executeAction(action: string): Promise<void> {
     getElement("description-preview").hidden = !editor.hidden;
   } else if (action === "close-polygon") {
     getDialog("polygon-dialog").close();
+  } else if (action === "open-array") {
+    if (board.getSelectedShapes().length === 0) {
+      notify("请先选择要阵列复制的对象");
+      return;
+    }
+    getDialog("array-dialog").showModal();
+  } else if (action === "close-array") {
+    getDialog("array-dialog").close();
+  } else if (action === "page-add" || action === "page-duplicate") {
+    addBoardPage(board.document, action === "page-duplicate");
+    board.setDocument(board.document);
+    board.fit();
+    commit();
+    notify("已添加页面", "success");
   } else if (action === "tab-objects" || action === "tab-properties") {
     const objects = action === "tab-objects";
     getElement("description-panel").hidden = true;
@@ -599,17 +898,95 @@ async function executeAction(action: string): Promise<void> {
   } else if (action === "replay") {
     const frames = history.replayFrames();
     if (frames.length < 2) {
-      notify("当前画板还没有可回放的编辑步骤");
+      notify("暂无编辑记录");
       return;
     }
     openReplay(frames, board.viewBounds());
   } else if (action.startsWith("replay-")) {
     handleReplayAction(action);
-  } else if (action === "export" || action === "close-export" || action.startsWith("export-")) {
+  } else if (
+    action === "export" ||
+    action === "close-export" ||
+    action === "copy-svg" ||
+    action.startsWith("export-")
+  ) {
     await handleExportAction(action, board.document);
+  } else if (action === "copy-svg-selection") {
+    await copyTextToClipboard(createCleanSvg(board.document, board.selectedIds));
+    notify("已复制 SVG 源码", "success");
+  } else if (action === "apply-svg-source") {
+    await applySvgSourceFromInspector();
   } else {
     executeObjectAction(action);
   }
+}
+
+/** 保存新的存档顺序，不改变当前作品和撤销记录 */
+function moveArchiveItem(button: HTMLButtonElement): void {
+  const id = button.dataset.moveArchive || "";
+  const direction = button.dataset.direction;
+  let offset: -1 | 1 = -1;
+  if (direction === "down") {
+    offset = 1;
+  }
+  try {
+    if (archives.move(id, offset)) {
+      renderArchives();
+      renderArchiveOrder(archives.items, id, direction);
+    }
+  } catch {
+    notify("存档排序保存失败", "error");
+  }
+}
+
+/** 读取源码编辑框中的 SVG 代码，替换选区或整幅画板并保留撤销历史 */
+async function applySvgSourceFromInspector(): Promise<void> {
+  const editor = document.getElementById("svg-source-editor");
+  if (!(editor instanceof HTMLTextAreaElement)) {
+    return;
+  }
+  const selected = board.getSelectedShapes();
+  let center: { x: number; y: number } | undefined;
+  if (selected.length > 0) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const shape of selected) {
+      const box = getRotatedBounds(shape);
+      minX = Math.min(minX, box.x);
+      minY = Math.min(minY, box.y);
+      maxX = Math.max(maxX, box.x + box.width);
+      maxY = Math.max(maxY, box.y + box.height);
+    }
+    if (Number.isFinite(minX)) {
+      center = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+    }
+  }
+  const parsed = await parseSvgSnippetToShapes(editor.value, center);
+  if (selected.length > 0) {
+    const remainingCount = board.document.shapes.length - selected.length;
+    if (remainingCount + parsed.length > MAX_SHAPES) {
+      throw new Error("对象数量超过上限");
+    }
+    deleteShapes(board.document, board.selectedIds);
+    const createdIds: string[] = [];
+    for (const shape of parsed) {
+      shape.layer = board.document.shapes.length;
+      board.document.shapes.push(shape);
+      createdIds.push(shape.id);
+    }
+    board.selectedIds = createdIds;
+  } else {
+    if (parsed.length > MAX_SHAPES) {
+      throw new Error("对象数量超过上限");
+    }
+    board.document.shapes = parsed;
+    board.selectedIds = [];
+  }
+  board.render();
+  commit();
+  notify("已从 SVG 源码更新画板", "success");
 }
 
 /** 从构造按钮名称得到支持的关系类型，不把任意字符串当作类型 */
@@ -659,7 +1036,7 @@ function executeObjectAction(action: string): void {
     }
     board.selectedIds = [];
     if (selected.length > 0) {
-      feedback = "已隐藏 " + selected.length + " 个对象，可在对象管理中恢复";
+      feedback = "已隐藏 " + selected.length + " 个对象";
     }
   } else if (action === "paste") {
     if (clipboard.length === 0) {
@@ -670,10 +1047,10 @@ function executeObjectAction(action: string): void {
     feedback = "已粘贴 " + board.selectedIds.length + " 个对象";
   } else if (action === "delete") {
     const count = deleteShapes(board.document, board.selectedIds);
-    if (count > selected.length) {
-      feedback = "已删除 " + count + " 个对象，含关联构造，可撤销";
+    if (count === 1) {
+      feedback = "已删除一个对象";
     } else if (count > 0) {
-      feedback = "已删除 " + count + " 个对象，可撤销";
+      feedback = "已删除 " + count + " 个对象";
     }
     board.selectedIds = [];
   } else if (action === "edit-text") {
@@ -681,6 +1058,25 @@ function executeObjectAction(action: string): void {
       editText(selected[0].id);
     }
     return;
+  } else if (action === "construct-reflect") {
+    const lastSelected = selected[selected.length - 1];
+    if (selected.length < 2 || !isSymmetryReference(lastSelected)) {
+      board.setTool("select");
+      choosingSymmetry = true;
+      board.setSymmetryReferenceSelection(true);
+      refreshSymmetryButton();
+      const canvas = document.querySelector(".upper-canvas");
+      if (canvas instanceof HTMLElement) {
+        canvas.focus();
+      }
+      notify("多选图形，最后选轴线或中心点，再按 Enter");
+      return;
+    }
+    board.selectedIds = createSymmetryCopies(board.document, selected);
+    choosingSymmetry = false;
+    board.setSymmetryReferenceSelection(false);
+    refreshSymmetryButton();
+    feedback = "已生成 " + board.selectedIds.length + " 个对称对象";
   } else if (action.startsWith("construct-")) {
     constructFromSelection(action, selected);
     return;
@@ -710,6 +1106,91 @@ function executeObjectAction(action: string): void {
     }
   } else if (action === "raise" || action === "lower") {
     changeLayers(board.document, board.selectedIds, action === "raise");
+  } else if (
+    action === "boolean-union" ||
+    action === "boolean-subtract" ||
+    action === "boolean-intersect" ||
+    action === "boolean-exclude"
+  ) {
+    let op: "union" | "subtract" | "intersect" | "exclude" = "union";
+    if (action === "boolean-subtract") {
+      op = "subtract";
+    } else if (action === "boolean-intersect") {
+      op = "intersect";
+    } else if (action === "boolean-exclude") {
+      op = "exclude";
+    }
+    const created = applyBooleanOperation(board.document, selected, op);
+    board.selectedIds = [created.id];
+    feedback = "已完成布尔运算";
+  } else if (
+    action === "convert-to-path" ||
+    action === "path-smooth" ||
+    action === "path-add-node" ||
+    action === "path-remove-node" ||
+    action === "path-toggle-smooth" ||
+    action === "path-toggle-closed"
+  ) {
+    if (selected.length !== 1 || selected[0].locked) {
+      return;
+    }
+    const target = selected[0];
+    let ok = false;
+    if (action === "convert-to-path") {
+      ok = convertShapeToPath(target);
+      feedback = "已转为可编辑路径";
+    } else if (action === "path-smooth") {
+      ok = smoothShapePath(target);
+      feedback = "已平滑矢量化路径";
+    } else if (action === "path-add-node") {
+      ok = insertPathNode(target);
+      feedback = "已插入路径锚点";
+    } else if (action === "path-remove-node") {
+      ok = removePathNode(target);
+      feedback = "已删除末尾锚点";
+    } else if (action === "path-toggle-smooth") {
+      ok = togglePathSmooth(target);
+      feedback = "已切换路径平滑与尖角";
+    } else if (action === "path-toggle-closed") {
+      ok = togglePathClosed(target);
+      feedback = "已切换路径闭合状态";
+    }
+    if (!ok) {
+      notify("当前图形无法执行该路径操作");
+      return;
+    }
+  } else if (action === "flip-horizontal" || action === "flip-vertical") {
+    let axis: "horizontal" | "vertical" = "horizontal";
+    if (action === "flip-vertical") {
+      axis = "vertical";
+    }
+    flipShapes(selected, axis);
+    feedback = "已翻转选中对象";
+  } else if (action === "save-symbol") {
+    if (selected.length === 0) {
+      notify("请先在画布选择图形");
+      return;
+    }
+    closeComponentPicker(true);
+    getInput("symbol-name").value = "";
+    getElement("symbol-error").textContent = "";
+    getDialog("symbol-dialog").showModal();
+    return;
+  } else if (action === "sync-symbol") {
+    const count = syncSymbolFromSelection(board.document, selected);
+    feedback = "已同步 " + count + " 个组件实例";
+  } else if (action === "arrange-on-path") {
+    const count = arrangeSelectionOnPath(board.document, selected);
+    feedback = "已沿路径排布 " + count + " 个对象";
+  } else if (action === "bind-text-path") {
+    const textShape = bindTextToPath(selected);
+    board.selectedIds = [textShape.id];
+    feedback = "已绑定路径文字";
+  } else if (action === "unbind-text-path") {
+    if (selected.length === 1 && selected[0].textPathId !== undefined) {
+      delete selected[0].textPathId;
+      feedback = "已解除路径文字";
+    }
   } else {
     return;
   }
@@ -832,16 +1313,29 @@ async function handleKeyDown(event: KeyboardEvent): Promise<void> {
   if (event.defaultPrevented) {
     return;
   }
+  const key = event.key.toLowerCase();
+  const activeDialog = document.querySelector("dialog[open]");
+  if ((event.ctrlKey || event.metaKey) && key === "s" && activeDialog === null) {
+    event.preventDefault();
+    // 先提交还在输入框里的内容，文件才会包含刚输入的修改
+    if (event.target instanceof HTMLElement) {
+      event.target.blur();
+    }
+    await executeAction("save");
+    return;
+  }
   if (
     event.target instanceof HTMLInputElement ||
     event.target instanceof HTMLTextAreaElement ||
     event.target instanceof HTMLSelectElement ||
-    document.querySelector("dialog[open]") !== null
+    activeDialog !== null
   ) {
     return;
   }
+  if (choosingSymmetry && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+    return;
+  }
   let action = "";
-  const key = event.key.toLowerCase();
   if (event.ctrlKey || event.metaKey) {
     if (key === "z") {
       action = "undo";
@@ -854,8 +1348,6 @@ async function handleKeyDown(event: KeyboardEvent): Promise<void> {
       action = "copy";
     } else if (key === "v") {
       action = "paste";
-    } else if (key === "s") {
-      action = "save";
     } else if (key === "h") {
       action = "hide";
     } else if (key === "a") {
@@ -872,7 +1364,32 @@ async function handleKeyDown(event: KeyboardEvent): Promise<void> {
     }
   } else if (key === "delete" || key === "backspace") {
     action = "delete";
+  } else if (key === "enter" && choosingSymmetry) {
+    if (event.target instanceof HTMLButtonElement) {
+      return;
+    }
+    event.preventDefault();
+    if (board.selectedIds.length < 2) {
+      choosingSymmetry = false;
+      board.setSymmetryReferenceSelection(false);
+      refreshSymmetryButton();
+      return;
+    }
+    action = "construct-reflect";
+  } else if (key === "enter" && board.tool === "pen" && !board.readOnly) {
+    if (board.finishActivePen()) {
+      event.preventDefault();
+    }
+    return;
   } else if (key === "escape") {
+    if (choosingSymmetry) {
+      choosingSymmetry = false;
+      board.setSymmetryReferenceSelection(false);
+      refreshSymmetryButton();
+      refreshPanels();
+      hideMessage();
+      return;
+    }
     board.cancelGesture();
     board.selectedIds = [];
     chooseTool("select");
@@ -1006,7 +1523,8 @@ board = new BoardCanvas(getElement("canvas-host"), initial, {
   viewChanged: refreshViewport,
   editText: editText,
   notify: notify,
-  toolChanged: refreshToolButtons
+  toolChanged: refreshToolButtons,
+  symmetryClick: handleSymmetryReferenceClick
 });
 setupMathDialogs(board, commit);
 setupExportDialog();
@@ -1023,11 +1541,138 @@ getElement("description-editor").addEventListener("input", syncLeaveWarning);
 getElement("text-value").addEventListener("input", syncLeaveWarning);
 getDialog("text-dialog").addEventListener("close", syncLeaveWarning);
 document.addEventListener("keydown", handleKeyDown);
+document.addEventListener("paste", handleSvgPaste);
 getInput("file-input").addEventListener("change", handleFileChange);
+getInput("symbol-file").addEventListener("change", handleSymbolImport);
+getElement("symbol-form").addEventListener("submit", handleSymbolSave);
 getElement("text-form").addEventListener("submit", handleTextSubmit);
 getElement("polygon-form").addEventListener("submit", handlePolygonSubmit);
+getElement("array-form").addEventListener("submit", handleArraySubmit);
+getElement("array-mode").addEventListener("change", handleArrayModeChange);
 window.addEventListener("pagehide", handlePageHide);
 syncLiveEntry();
+void addMicroprogramArchive();
+
+/** 将画布上选中的图形保存为一个命名组件 */
+function handleSymbolSave(event: SubmitEvent): void {
+  event.preventDefault();
+  if (board.readOnly) {
+    return;
+  }
+  const input = getInput("symbol-name");
+  const name = input.value.trim();
+  if (name === "") {
+    getElement("symbol-error").textContent = "请输入组件名称";
+    input.focus();
+    return;
+  }
+  try {
+    saveSelectionAsSymbol(board.document, board.getSelectedShapes(), name);
+    getDialog("symbol-dialog").close();
+    board.render();
+    commit();
+    notify("已保存组件「" + name + "」", "success");
+  } catch (error) {
+    const status = getElement("symbol-error");
+    status.textContent = errorMessage(error);
+  }
+}
+
+/** 复用作品导入，把 SVG 加入组件库但不替换当前画布 */
+async function handleSymbolImport(): Promise<void> {
+  const input = getInput("symbol-file");
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file || board.readOnly) {
+    return;
+  }
+  const current = board.document;
+  try {
+    if (!file.name.toLowerCase().endsWith(".svg")) {
+      throw new Error("请选择 SVG 文件");
+    }
+    const imported = await openProject(file);
+    if (board.readOnly || board.document !== current) {
+      return;
+    }
+    const shapes: Shape[] = [];
+    for (const shape of imported.shapes) {
+      if (!shape.hidden && !shape.auxiliary) {
+        shapes.push(shape);
+      }
+    }
+    saveSelectionAsSymbol(current, shapes, imported.name, false);
+    commit();
+    notify("已导入组件「" + imported.name + "」", "success");
+  } catch (error) {
+    notify("组件导入失败：" + errorMessage(error), "error");
+  }
+}
+
+/** 用普通 SVG 导入流程创建内置存档，直接复用文档截图的源文件 */
+async function loadMicroprogramArchive(): Promise<BoardDocument> {
+  const file = new File([microprogramSvg], "微程序控制器工作流程.svg", { type: "image/svg+xml" });
+  return openProject(file);
+}
+
+/** 补入示例后只刷新存档列表，保留当前画布和选区 */
+async function addMicroprogramArchive(): Promise<void> {
+  try {
+    if (await archives.seedMicroprogram(loadMicroprogramArchive)) {
+      renderArchives();
+    }
+  } catch (error) {
+    notify("无法添加流程图存档：" + errorMessage(error), "error");
+  }
+}
+
+/** 从系统剪贴板读取 SVG 代码并直接粘贴为可编辑画布图元 */
+async function handleSvgPaste(event: ClipboardEvent): Promise<void> {
+  if (board.readOnly) {
+    return;
+  }
+  const target = event.target;
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    document.querySelector("dialog[open]") !== null
+  ) {
+    return;
+  }
+  if (target instanceof HTMLElement && target.isContentEditable) {
+    return;
+  }
+  if (event.clipboardData === null) {
+    return;
+  }
+  const text = event.clipboardData.getData("text/plain");
+  if (!text.includes("<svg")) {
+    return;
+  }
+  event.preventDefault();
+  try {
+    const view = board.viewBounds();
+    const center = { x: view.x + view.width / 2, y: view.y + view.height / 2 };
+    const imported = await parseSvgSnippetToShapes(text, center);
+    if (board.document.shapes.length + imported.length > MAX_SHAPES) {
+      notify("粘贴后对象数量超过上限", "error");
+      return;
+    }
+    const createdIds: string[] = [];
+    for (const shape of imported) {
+      shape.layer = board.document.shapes.length;
+      board.document.shapes.push(shape);
+      createdIds.push(shape.id);
+    }
+    board.selectedIds = createdIds;
+    board.render();
+    commit();
+    notify("已粘贴 " + imported.length + " 个 SVG 对象", "success");
+  } catch (error) {
+    notify("粘贴 SVG 失败：" + errorMessage(error), "error");
+  }
+}
 
 /** 只读模式允许浏览、切换视图和导出，不允许改变作品或存档 */
 function isViewAction(action: string): boolean {
@@ -1037,9 +1682,12 @@ function isViewAction(action: string): boolean {
   return [
     "readonly",
     "copy",
+    "copy-svg",
+    "copy-svg-selection",
     "export",
     "close-export",
     "export-svg",
+    "export-animated-svg",
     "export-png",
     "export-project",
     "zoom-in",
@@ -1053,6 +1701,8 @@ function isViewAction(action: string): boolean {
     "tab-objects",
     "tab-properties",
     "tab-description",
+    "open-archive-order",
+    "close-archive-order",
     "cancel-delete"
   ].includes(action);
 }
@@ -1061,7 +1711,9 @@ function isViewAction(action: string): boolean {
 function applyReadOnlyControls(): void {
   const readonly = board.readOnly;
   getInput("document-name").disabled = readonly;
-  for (const button of document.querySelectorAll("[data-visibility], [data-object-lock]")) {
+  for (const button of document.querySelectorAll(
+    "[data-visibility], [data-object-lock], #component-picker-button, [data-insert-icon], [data-insert-symbol], [data-delete-symbol], [data-delete-page]"
+  )) {
     if (button instanceof HTMLButtonElement) {
       button.disabled = readonly;
     }
@@ -1072,6 +1724,10 @@ function applyReadOnlyControls(): void {
         control.disabled = true;
       }
     }
+  }
+  const sourceEditor = document.getElementById("svg-source-editor");
+  if (sourceEditor instanceof HTMLTextAreaElement) {
+    sourceEditor.disabled = readonly;
   }
   for (const button of document.querySelectorAll(
     "button[data-action], button[data-tool], input#tool-stroke"
@@ -1166,6 +1822,53 @@ function syncTabs(active: string): void {
     const button = getElement(name + "-tab");
     button.classList.toggle("active", name === active);
     button.setAttribute("aria-pressed", String(name === active));
+  }
+}
+
+/** 切换阵列方式时只展示对应的输入字段 */
+function handleArrayModeChange(): void {
+  const modeSelect = getElement("array-mode");
+  if (!(modeSelect instanceof HTMLSelectElement)) {
+    return;
+  }
+  const polar = modeSelect.value === "polar";
+  getElement("array-grid-fields").hidden = polar;
+  getElement("array-polar-fields").hidden = !polar;
+}
+
+/** 读取阵列参数并生成网格或环形阵列副本 */
+function handleArraySubmit(event: SubmitEvent): void {
+  event.preventDefault();
+  if (board.readOnly) {
+    return;
+  }
+  const modeSelect = getElement("array-mode");
+  if (!(modeSelect instanceof HTMLSelectElement)) {
+    return;
+  }
+  const selected = board.getSelectedShapes();
+  try {
+    let createdIds: string[] = [];
+    if (modeSelect.value === "polar") {
+      const count = Number(getInput("array-count").value);
+      const radius = Number(getInput("array-radius").value);
+      createdIds = createPolarArray(board.document, selected, count, radius);
+    } else {
+      const rows = Number(getInput("array-rows").value);
+      const columns = Number(getInput("array-columns").value);
+      const gapX = Number(getInput("array-gap-x").value);
+      const gapY = Number(getInput("array-gap-y").value);
+      createdIds = createGridArray(board.document, selected, rows, columns, gapX, gapY);
+    }
+    getDialog("array-dialog").close();
+    if (createdIds.length > 0) {
+      board.selectedIds = createdIds;
+      board.render();
+      commit();
+      notify("已生成 " + createdIds.length + " 个阵列对象", "success");
+    }
+  } catch (error) {
+    notify(errorMessage(error), "error");
   }
 }
 

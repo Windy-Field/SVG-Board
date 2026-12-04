@@ -1,64 +1,143 @@
+/* 全局设计参数集中在文件开头维护，界面布局、间距、配色与动效统一从这里读取 */
 :root {
-  /* 面板、按钮和画布的基础底色 */
-  --color-paper: oklch(99% 0.002 250);
-  /* 工作区与预览区域的底色 */
-  --color-workspace: oklch(96% 0.004 250);
-  /* 普通按钮悬停或按下时的底色 */
-  --color-hover: oklch(94% 0.006 250);
-  /* 面板分割线与普通边框 */
-  --color-rule: oklch(89% 0.008 250);
-  /* 输入框边框，深于普通分割线 */
-  --color-input-rule: oklch(75% 0.012 250);
-  /* 正文与主要图标的颜色 */
-  --color-ink: oklch(25% 0.015 250);
-  /* 次要文字和状态信息的颜色 */
-  --color-muted: oklch(48% 0.015 250);
-  /* 主按钮、选区和当前工具的强调色 */
-  --color-accent: oklch(52% 0.2 260);
-  /* 深色主按钮上的文字颜色 */
-  --color-accent-ink: oklch(99% 0.002 250);
-  /* 已选按钮和对象行的浅色背景 */
-  --color-selected: oklch(95% 0.025 260);
-  /* 键盘焦点与主按钮悬停的颜色 */
-  --color-focus: oklch(45% 0.2 260);
-  /* 正常保存状态的提示颜色 */
-  --color-success: oklch(45% 0.1 160);
-  /* 错误文字的颜色 */
-  --color-error: oklch(48% 0.18 25);
-  /* 删除按钮的底色和图标颜色 */
+  /* 色彩体系：主面板与纸面纯白底色 */
+  --color-paper: oklch(99.5% 0.002 250);
+  /* 次级卡片、预览框与微弱衬底的浅灰蓝表面色 */
+  --color-surface-subtle: oklch(97.2% 0.005 250);
+  /* 置顶标题栏与浮动毛玻璃控件的半透明纸面底色 */
+  --color-surface-glass: oklch(99.2% 0.003 250 / 0.86);
+  /* 工作区与画室底色 */
+  --color-workspace: oklch(95.8% 0.007 252);
+  /* 普通按钮悬停时的反馈底色 */
+  --color-hover: oklch(94.2% 0.01 254);
+  /* 普通按钮按下时的反馈底色 */
+  --color-active: oklch(91.5% 0.015 256);
+  /* 面板分割线与常规边框色 */
+  --color-rule: oklch(89.2% 0.01 252);
+  /* 区块内部次级分割线与弱边框色 */
+  --color-rule-soft: oklch(93% 0.007 252);
+  /* 输入框与选择控件静态边框色 */
+  --color-input-rule: oklch(78% 0.014 252);
+  /* 输入框悬停时的强调边框色 */
+  --color-input-hover: oklch(64% 0.028 258);
+  /* 正文与主要图标颜色 */
+  --color-ink: oklch(23% 0.018 255);
+  /* 次级标题与辅助标签颜色 */
+  --color-ink-secondary: oklch(37% 0.018 254);
+  /* 提示文本、单位与状态信息颜色 */
+  --color-muted: oklch(50% 0.016 254);
+  /* 主按钮、选区与当前工具品牌强调色 */
+  --color-accent: oklch(51% 0.21 262);
+  /* 主按钮内的亮白文字色 */
+  --color-accent-ink: oklch(99.5% 0.002 250);
+  /* 浅色品牌底纹与徽章衬底色 */
+  --color-accent-soft: oklch(95.5% 0.025 262);
+  /* 已选按钮与对象列表选中行底色 */
+  --color-selected: oklch(94.2% 0.032 262);
+  /* 键盘焦点轮廓与主按钮悬停深色 */
+  --color-focus: oklch(44% 0.21 262);
+  /* 品牌按钮与徽章的渐变填充 */
+  --color-brand-gradient: linear-gradient(135deg, oklch(56% 0.2 260) 0%, oklch(46% 0.22 272) 100%);
+  /* 环境装饰主光晕色（低饱和靛蓝） */
+  --color-ambient-primary: oklch(65% 0.16 260 / 0.14);
+  /* 环境装饰次光晕色（柔和青碧） */
+  --color-ambient-secondary: oklch(72% 0.12 215 / 0.11);
+  /* 环境装饰暖色光晕（极淡琥珀） */
+  --color-ambient-warm: oklch(80% 0.11 70 / 0.09);
+  /* 正常保存状态的绿色标识 */
+  --color-success: oklch(47% 0.13 158);
+  /* 状态栏呼吸圆点外围柔和光晕 */
+  --color-success-glow: oklch(55% 0.16 158 / 0.28);
+  /* 错误提示文字与边框颜色 */
+  --color-error: oklch(49% 0.19 25);
+  /* 危险操作按钮主色 */
   --color-danger: #b42318;
-  /* 确认删除按钮悬停时的底色 */
+  /* 确认删除按钮悬停深色 */
   --color-danger-hover: #912018;
-  /* 删除图标悬停时的浅色背景 */
+  /* 删除图标悬停时的浅红底色 */
   --color-danger-subtle: #fff0ee;
-  /* 对话框遮罩与弹出菜单阴影 */
-  --color-backdrop: oklch(20% 0.01 250 / 0.3);
-  /* 正文字体按顺序使用系统已安装的字体 */
-  --font-body: "Microsoft YaHei", "PingFang SC", sans-serif;
-  /* 标题字体按顺序使用系统已安装的字体 */
-  --font-display: "Trebuchet MS", "Microsoft YaHei", sans-serif;
-  /* 紧凑控件间距，单位为像素 */
+  /* 对话框遮罩颜色 */
+  --color-backdrop: oklch(18% 0.018 255 / 0.34);
+
+  /* 字体与字号阶梯 */
+  --font-body: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  --font-display: "Trebuchet MS", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* 辅助说明与角标字号，单位为像素 */
+  --text-xs: 12px;
+  /* 常规正文、标签与列表字号，单位为像素 */
+  --text-sm: 13px;
+  /* 面板表单与交互控件字号，单位为像素 */
+  --text-md: 15px;
+  /* 区块与面板二级标题字号，单位为像素 */
+  --text-lg: 17px;
+  /* 顶栏品牌主标题字号，单位为像素 */
+  --text-title: 21px;
+
+  /* 统一基础间距阶梯，单位为像素 */
+  --space-2xs: 2px;
+  --space-xs: 4px;
   --space-sm: 8px;
-  /* 面板内边距，单位为像素 */
+  --space-md: 12px;
   --space-lg: 16px;
-  /* 标题栏和主要分组间距，单位为像素 */
-  --space-xl: 24px;
-  /* 普通控件圆角，单位为像素 */
-  --radius-control: 6px;
-  /* 对话框圆角，单位为像素 */
-  --radius-dialog: 8px;
-  /* 菜单和面板先快后慢的过渡曲线 */
+  --space-xl: 20px;
+  --space-2xl: 24px;
+
+  /* 所有片段统一使用的语义间距，单位为像素 */
+  --segment-pad-x: var(--space-lg);
+  --segment-pad-y: var(--space-lg);
+  --segment-title-gap: var(--space-md);
+  --field-gap: var(--space-md);
+  --control-gap: var(--space-sm);
+  --compact-gap: var(--space-xs);
+  --dialog-pad: var(--space-2xl);
+  --dialog-gap: var(--space-xl);
+
+  /* 主布局区域尺寸，单位为像素 */
+  --topbar-height: 64px;
+  --topbar-height-tablet: 108px;
+  --topbar-height-mobile: 100px;
+  --statusbar-height: 38px;
+  --statusbar-height-mobile: 52px;
+  --rail-width: 72px;
+  --rail-width-tablet: 60px;
+  --rail-width-mobile: 52px;
+  --inspector-width: 308px;
+  --inspector-width-tablet: 264px;
+  --inspector-tabs-height: 48px;
+  --control-height: 34px;
+  --control-height-lg: 36px;
+
+  /* 圆角规范，单位为像素 */
+  --radius-xs: 4px;
+  --radius-control: 8px;
+  --radius-card: 10px;
+  --radius-dialog: 14px;
+  --radius-pill: 999px;
+
+  /* 阴影与毛玻璃层次，使用冷灰偏蓝色相保持通透 */
+  --shadow-xs: 0 1px 2px oklch(22% 0.02 255 / 0.05);
+  --shadow-sm: 0 2px 8px oklch(22% 0.02 255 / 0.07), 0 1px 2px oklch(22% 0.02 255 / 0.04);
+  --shadow-md: 0 8px 24px oklch(20% 0.025 255 / 0.1), 0 2px 6px oklch(20% 0.025 255 / 0.05);
+  --shadow-lg: 0 18px 44px oklch(18% 0.03 255 / 0.16), 0 4px 12px oklch(18% 0.03 255 / 0.06);
+  --shadow-accent: 0 4px 14px oklch(50% 0.2 262 / 0.24);
+  --shadow-topbar: 0 1px 0 var(--color-rule), 0 4px 16px oklch(22% 0.02 255 / 0.04);
+  --glass-blur: 12px;
+
+  /* 动效曲线与时长，支持在减弱动态效果下自动降级 */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  /* 按钮与选择控件的短过渡，单位为毫秒 */
-  --motion-control: 120ms;
-  /* 小菜单和浮动工具的过渡，单位为毫秒 */
-  --motion-menu: 160ms;
-  /* 对话框与侧栏的过渡，单位为毫秒 */
+  --ease-ambient: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  --motion-control: 140ms;
+  --motion-menu: 180ms;
   --motion-panel: 220ms;
-  /* 减少动态效果时保留的短淡入淡出，单位为毫秒 */
   --motion-reduced: 80ms;
-  /* 画布浮动工具和侧栏的显示层级 */
+  --motion-ambient: 20s;
+  --motion-pulse: 2.8s;
+
+  /* 页面叠放层级 */
+  --z-ambient: 0;
   --z-raised: 10;
-  /* 提示消息的显示层级 */
+  --z-sticky: 20;
+  --z-topbar: 40;
   --z-toast: 500;
 }

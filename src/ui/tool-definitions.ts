@@ -7,7 +7,8 @@ import {
   RectangleHorizontal,
   Pentagon,
   Dot,
-  Spline
+  Spline,
+  PenTool
 } from "lucide";
 import { Circle, CircleDashed, MoveUpRight, MoveDiagonal, MapPin } from "lucide";
 import type { Tool } from "../core/types";
@@ -45,6 +46,7 @@ export const TOOL_MODES = [
   { tool: "arrow", label: "箭头", icon: ArrowUpRight, group: "lines" },
   { tool: "connector", label: "连接线", icon: Link2, group: "lines" },
   { tool: "curve", label: "贝塞尔曲线", icon: Spline, group: "lines" },
+  { tool: "pen", label: "钢笔路径", icon: PenTool, group: "lines" },
   { tool: "text", label: "横向文本框", icon: Type, group: "text" },
   { tool: "vertical-text", label: "纵向文本框", icon: VERTICAL_TEXT_ICON, group: "text" },
   { tool: "rect", label: "矩形", icon: RectangleHorizontal, group: "rectangles" },

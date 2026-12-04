@@ -2,7 +2,12 @@ import { ActiveSelection, Path, PencilBrush, Point, Textbox } from "fabric";
 import type { FabricObject, TPointerEvent, TPointerEventInfo } from "fabric";
 import { isNode } from "../storage/document";
 import { compareLayers } from "../core/model";
-import { createFabricLabel, createFabricShape, updateFabricGeometry } from "./fabric-shapes";
+import {
+  createFabricLabel,
+  createFabricShape,
+  updateFabricGeometry,
+  usesArrowPath
+} from "./fabric-shapes";
 import { HANDLE_SIZE, SELECTION_COLOR } from "./fabric-shapes";
 import { CanvasFeedback } from "./canvas-feedback";
 import type { LockedObject } from "./canvas-feedback";
@@ -10,15 +15,22 @@ import { LineControls } from "./line-controls";
 import { snapPosition } from "../geometry/snapping";
 import { addPointLabel, nextPointName } from "../objects/point-labels";
 import { OverlapSelection } from "./overlap-selection";
-import { CurveControls } from "./curve-controls";
+import { PathControls } from "./path-controls";
 import { EditorCanvas } from "./editor-canvas";
+import { applySceneNodesToShape, cornerNode, getSceneNodes } from "../geometry/paths";
+import { smoothShapePath } from "../geometry/path-smoothing";
 import { constructShape } from "../core/commands";
 import { constructSelection } from "../core/construction-batch";
 import type { ConstructionResult } from "../core/construction-batch";
 import { strokeInMarquee } from "../geometry/marquee";
 import { detachLabel } from "../objects/shape-labels";
 import { regularPoints, fitPolygon } from "../objects/shapes";
-import { isConstructionLine, lineFromOutlineEdge, updateRelations } from "../geometry/geometry";
+import {
+  getLinePoints,
+  isConstructionLine,
+  lineFromOutlineEdge,
+  updateRelations
+} from "../geometry/geometry";
 import { nearestOutlineEdge, straightOutlineEdges } from "../geometry/outlines";
 import { attachNewPoint, slideAttachedPoint } from "../geometry/point-attachment";
 import type { OutlineEdge } from "../geometry/outlines";
@@ -57,6 +69,7 @@ import type {
   BoardDocument,
   Bounds,
   ConstructionTool,
+  PathNode,
   Point as BoardPoint,
   Shape,
   Tool,
@@ -114,6 +127,7 @@ export interface CanvasCallbacks {
   editText(id: string): void;
   notify(message: string): void;
   toolChanged(tool: Tool): void;
+  symmetryClick(id: string): void;
 }
 
 /** 将库解析过的路径命令写回作品，保存和导出使用同一份路径 */
@@ -175,8 +189,16 @@ export class BoardCanvas {
   polygonSides = DEFAULT_POLYGON_SIDES;
   private customVertices: BoardPoint[] = [];
   private polygonPress: BoardPoint | null = null;
+  private penNodes: PathNode[] = [];
+  private penDragging = false;
   private overlapSelection = new OverlapSelection();
-  private overlapClick: { x: number; y: number; ids: string[] } | null = null;
+  private overlapClick: {
+    x: number;
+    y: number;
+    targets: string[];
+    previousGroup: string;
+  } | null = null;
+  private drilledMemberId = "";
   private waitingForClick = false;
   private finishingClick = false;
   private segmentStart = "";
@@ -186,6 +208,7 @@ export class BoardCanvas {
   private holdPanning = false;
   private blankPanning = false;
   private constructionClick: ConstructionTool | null = null;
+  private symmetryReferenceSelection = false;
 
   /** 创建画布并绑定库提供的选择、变换与绘制事件 */
   constructor(host: HTMLElement, document: BoardDocument, callbacks: CanvasCallbacks) {
@@ -313,6 +336,7 @@ export class BoardCanvas {
     this.cancelGesture();
     this.document = document;
     this.selectedIds = [];
+    this.drilledMemberId = "";
     this.overlapSelection.reset();
     this.render();
     this.callbacks.selected();
@@ -325,11 +349,28 @@ export class BoardCanvas {
     }
     this.cancelGesture();
     this.tool = tool;
+    this.drilledMemberId = "";
     if (isConstructionTool(tool)) {
       this.selectedIds = [];
     }
     this.render();
     this.callbacks.toolChanged(tool);
+  }
+
+  /** 允许用户继续点选对象，并把最后一次点击作为对称轴或中心 */
+  setSymmetryReferenceSelection(enabled: boolean): void {
+    this.symmetryReferenceSelection = enabled;
+    this.drilledMemberId = "";
+    if (enabled) {
+      const wasRebuilding = this.rebuilding;
+      this.rebuilding = true;
+      this.fabric.discardActiveObject();
+      this.rebuilding = wasRebuilding;
+      this.fabric.requestRenderAll();
+    } else {
+      this.restoreSelection();
+      this.fabric.requestRenderAll();
+    }
   }
 
   /** 保留已有构造来源，接下来只需点选缺少的点或边 */
@@ -478,7 +519,7 @@ export class BoardCanvas {
       if ((shape.kind === "line" && shape.lineType !== "segment") || hasOpenDomain(shape.formula)) {
         const object = this.objects.get(shape.id);
         if (object !== undefined) {
-          updateFabricGeometry(object, shape, this.viewBounds());
+          updateFabricGeometry(object, shape, this.viewBounds(), this.document.shapes);
           const center = object.getCenterPoint();
           this.initialCenters.set(shape.id, { x: center.x, y: center.y });
         }
@@ -492,6 +533,8 @@ export class BoardCanvas {
     if (findShape(this.document, id) === undefined) {
       return;
     }
+    this.drilledMemberId = "";
+    this.overlapSelection.reset();
     if (!append) {
       this.selectedIds = [];
     }
@@ -505,6 +548,7 @@ export class BoardCanvas {
     if (shape === undefined) {
       return;
     }
+    this.drilledMemberId = "";
     if (!append) {
       this.selectedIds = [];
     }
@@ -541,6 +585,7 @@ export class BoardCanvas {
     if (this.rebuilding || this.spacePressed || this.holdPanning || this.tool === "hand") {
       return;
     }
+    const previousIds = this.selectedIds.slice();
     this.selectedIds = [];
     for (const object of this.fabric.getActiveObjects()) {
       const id = this.ids.get(object);
@@ -548,6 +593,25 @@ export class BoardCanvas {
         this.selectedIds.push(id);
       }
     }
+    // Fabric 按图层整理多选，这里保留点击顺序供对称和路径工具使用
+    const orderedIds: string[] = [];
+    for (const id of previousIds) {
+      if (this.selectedIds.includes(id)) {
+        orderedIds.push(id);
+      }
+    }
+    for (const id of this.selectedIds) {
+      if (!orderedIds.includes(id)) {
+        orderedIds.push(id);
+      }
+    }
+    this.selectedIds = orderedIds;
+    if (this.selectedIds.length === 1 && this.selectedIds[0] === this.drilledMemberId) {
+      this.configureSelection();
+      this.callbacks.selected();
+      return;
+    }
+    this.drilledMemberId = "";
     // 组合是作品中的逻辑关系，选中其中一个成员时补齐同组对象
     const completeSelection = this.selectedIds.slice();
     for (const id of this.selectedIds) {
@@ -589,13 +653,18 @@ export class BoardCanvas {
     const wasRebuilding = this.rebuilding;
     this.rebuilding = true;
     this.fabric.discardActiveObject();
-    if (this.tool === "select" || this.tool === "curve" || isConstructionTool(this.tool)) {
+    if (
+      this.tool === "select" ||
+      this.tool === "curve" ||
+      this.tool === "pen" ||
+      isConstructionTool(this.tool)
+    ) {
       const active: FabricObject[] = [];
       for (const id of this.selectedIds) {
         const object = this.objects.get(id);
         const shape = findShape(this.document, id);
         let selectable = this.tool === "select" || isConstructionTool(this.tool);
-        if (shape !== undefined && shape.kind === "curve") {
+        if (shape !== undefined && (shape.kind === "curve" || shape.kind === "path")) {
           selectable = true;
         }
         if (object !== undefined && object.visible && selectable) {
@@ -678,7 +747,7 @@ export class BoardCanvas {
       }
       return;
     }
-    if (object instanceof Path && (shape.kind === "arrow" || shape.kind === "connector")) {
+    if (object instanceof Path && usesArrowPath(shape)) {
       const radians = (object.getTotalAngle() * Math.PI) / 180;
       center.x =
         center.x -
@@ -705,7 +774,7 @@ export class BoardCanvas {
       width = object.width * scale.x;
       height = object.height * scale.y;
     }
-    if (object instanceof Path && shape.kind === "curve") {
+    if (object instanceof Path && (shape.kind === "curve" || shape.kind === "path")) {
       width = object.width * scale.x;
       height = object.height * scale.y;
     }
@@ -724,10 +793,27 @@ export class BoardCanvas {
       );
       shape.height = object.getScaledHeight();
     }
-    if (object instanceof Path && shape.kind === "curve") {
+    if (object instanceof Path && (shape.kind === "curve" || shape.kind === "path")) {
       shape.path = serializePath(object);
       shape.width = object.width * scale.x;
       shape.height = object.height * scale.y;
+      if (shape.pathNodes !== undefined) {
+        const flags: boolean[] = [];
+        for (const node of shape.pathNodes) {
+          flags.push(node.smooth);
+        }
+        const rawNodes = shape.pathNodes;
+        delete shape.pathNodes;
+        const reparsed = getSceneNodes(shape);
+        if (reparsed.nodes.length === flags.length) {
+          for (let index = 0; index < reparsed.nodes.length; index = index + 1) {
+            reparsed.nodes[index].smooth = flags[index];
+          }
+          applySceneNodesToShape(shape, reparsed.nodes, reparsed.closed);
+        } else {
+          shape.pathNodes = rawNodes;
+        }
+      }
     }
   }
 
@@ -813,10 +899,10 @@ export class BoardCanvas {
     const invalid = updateRelations(this.document);
     for (const shape of this.document.shapes) {
       const object = this.objects.get(shape.id);
-      if (object !== undefined && isDependent(shape)) {
+      if (object !== undefined && (isDependent(shape) || shape.textPathId !== undefined)) {
         object.visible = !shape.hidden && !invalid.has(shape.id);
         if (object.visible) {
-          updateFabricGeometry(object, shape, this.viewBounds());
+          updateFabricGeometry(object, shape, this.viewBounds(), this.document.shapes);
         }
       }
       const label = this.labels.get(shape.id);
@@ -869,8 +955,8 @@ export class BoardCanvas {
       );
       controls.install(object);
     }
-    if (object instanceof Path && shape.kind === "curve" && !fixed) {
-      const controls = new CurveControls(shape.id, this.snapPoint.bind(this));
+    if (object instanceof Path && (shape.kind === "curve" || shape.kind === "path") && !fixed) {
+      const controls = new PathControls(shape, this.snapPoint.bind(this));
       controls.install(object);
     }
     if (object instanceof Textbox) {
@@ -1192,6 +1278,10 @@ export class BoardCanvas {
       this.polygonPress = screen;
       return;
     }
+    if (this.tool === "pen") {
+      this.startPenNode(event.e);
+      return;
+    }
     let kind = this.tool;
     if (kind === "vertical-text") {
       kind = "text";
@@ -1274,6 +1364,10 @@ export class BoardCanvas {
       }
       if (this.tool === "custom-polygon" && this.customVertices.length > 0 && !this.spacePressed) {
         this.previewPolygon(event.e);
+        return;
+      }
+      if (this.tool === "pen" && !this.spacePressed) {
+        this.movePenPreview(event.e);
         return;
       }
       this.updateHover(event.target);
@@ -1366,7 +1460,7 @@ export class BoardCanvas {
       this.fabric.remove(previous);
       previous.dispose();
     }
-    const preview = createFabricShape(shape, this.viewBounds());
+    const preview = createFabricShape(shape, this.viewBounds(), this.document.shapes);
     preview.set({ selectable: false, evented: false, opacity: PREVIEW_OPACITY });
     this.fabric.add(preview);
     this.objects.set(shape.id, preview);
@@ -1397,6 +1491,7 @@ export class BoardCanvas {
     shape.stroke = this.stroke;
     shape.fill = "none";
     shape.layer = this.document.shapes.length;
+    smoothShapePath(shape);
     this.document.shapes.push(shape);
     this.selectedIds = [shape.id];
     this.modificationPending = true;
@@ -1406,6 +1501,10 @@ export class BoardCanvas {
   /** 完成绘制，连接两个节点的折线保留跟随关系 */
   private handlePointerUp(event: TPointerEventInfo<TPointerEvent>): void {
     if (event.e instanceof MouseEvent && event.e.button !== 0) {
+      return;
+    }
+    if (this.penDragging) {
+      this.penDragging = false;
       return;
     }
     if (this.polygonPress !== null) {
@@ -1584,6 +1683,109 @@ export class BoardCanvas {
     }
   }
 
+  /** 判断钢笔指针是否靠近起点，满足闭合条件 */
+  private canClosePen(event: TPointerEvent, position: BoardPoint): boolean {
+    if (this.penNodes.length < 2) {
+      return false;
+    }
+    const first = this.penNodes[0];
+    const raw = this.fabric.getScenePoint(event);
+    const distance = Math.hypot(raw.x - first.x, raw.y - first.y);
+    return (
+      this.samePolygonVertex(first, position) ||
+      distance * this.viewport.zoom <= POLYGON_CLOSE_DISTANCE
+    );
+  }
+
+  /** 落下一个钢笔锚点；靠近起点时直接闭合生成路径 */
+  private startPenNode(event: TPointerEvent): void {
+    const position = this.getPosition(event);
+    if (this.canClosePen(event, position)) {
+      this.finishPen(true);
+      return;
+    }
+    const last = this.penNodes[this.penNodes.length - 1];
+    if (last !== undefined && this.samePolygonVertex(last, position)) {
+      this.penDragging = true;
+      return;
+    }
+    if (this.penNodes.length >= MAX_POLYGON_POINTS) {
+      this.callbacks.notify("已达节点上限，可点击起点或双击完成路径");
+      return;
+    }
+    this.penNodes.push(cornerNode(position));
+    this.penDragging = true;
+    this.feedback.setPenPreview(this.penNodes, null, false);
+  }
+
+  /** 按住拖动时拉出对称贝塞尔控制柄，松手移动时预览下一段路径 */
+  private movePenPreview(event: TPointerEvent): void {
+    if (this.penNodes.length === 0) {
+      return;
+    }
+    const raw = this.fabric.getScenePoint(event);
+    if (this.penDragging) {
+      const current = this.penNodes[this.penNodes.length - 1];
+      const dx = raw.x - current.x;
+      const dy = raw.y - current.y;
+      current.outX = raw.x;
+      current.outY = raw.y;
+      current.inX = current.x - dx;
+      current.inY = current.y - dy;
+      current.smooth = Math.hypot(dx, dy) * this.viewport.zoom >= CLICK_DISTANCE;
+      this.feedback.setPenPreview(this.penNodes, null, false);
+      return;
+    }
+    let position = this.getPosition(event);
+    const closing = this.canClosePen(event, position);
+    if (closing) {
+      position = { x: this.penNodes[0].x, y: this.penNodes[0].y };
+    }
+    this.feedback.setPenPreview(this.penNodes, position, closing);
+  }
+
+  /** 清除钢笔草稿预览，不改变已保存作品 */
+  private clearPen(): void {
+    this.penDragging = false;
+    if (this.penNodes.length > 0) {
+      this.penNodes = [];
+      this.feedback.setPenPreview(this.penNodes, null, false);
+    }
+  }
+
+  /** 将钢笔草稿保存为可编辑路径对象，闭合路径默认带白色填充 */
+  private finishPen(closed: boolean): boolean {
+    if (this.penNodes.length < 2) {
+      return false;
+    }
+    if (this.document.shapes.length >= MAX_SHAPES) {
+      this.callbacks.notify("对象数量已达上限");
+      this.clearPen();
+      return false;
+    }
+    const shape = createShape("path", { x: 0, y: 0 });
+    shape.name = "钢笔路径";
+    shape.stroke = this.stroke;
+    if (closed) {
+      shape.fill = this.fill;
+    } else {
+      shape.fill = "none";
+    }
+    shape.layer = this.document.shapes.length;
+    applySceneNodesToShape(shape, this.penNodes, closed);
+    this.document.shapes.push(shape);
+    this.clearPen();
+    this.selectedIds = [shape.id];
+    this.modificationPending = true;
+    queueMicrotask(this.finishModification.bind(this));
+    return true;
+  }
+
+  /** 供快捷键调用，完成当前未闭合的钢笔路径 */
+  finishActivePen(): boolean {
+    return this.finishPen(false);
+  }
+
   /** 闭合至少三个顶点，复用多边形外框计算，再把草稿保存为一个对象 */
   private finishPolygon(): void {
     if (this.customVertices.length < MIN_POLYGON_SIDES) {
@@ -1621,6 +1823,7 @@ export class BoardCanvas {
     this.finishingClick = false;
     this.segmentStart = "";
     this.clearPolygon();
+    this.clearPen();
     this.rightSelection = null;
     this.selectionClick = null;
     this.feedback.setMarquee(null);
@@ -1660,6 +1863,10 @@ export class BoardCanvas {
       this.finishPolygon();
       return;
     }
+    if (this.tool === "pen" && !this.readOnly && !this.spacePressed) {
+      this.finishPen(false);
+      return;
+    }
     if (this.readOnly || event.target === undefined || this.tool !== "select") {
       return;
     }
@@ -1689,6 +1896,28 @@ export class BoardCanvas {
       return;
     }
     const position = this.fabric.getScenePoint(event);
+    if (this.symmetryReferenceSelection && event.button === 0) {
+      const reference = this.findSymmetryReference(position);
+      if (reference !== undefined) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.callbacks.symmetryClick(reference.id);
+        return;
+      }
+      // 普通对象仍可使用 Ctrl 和 Shift 继续选择
+      if (event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      // 空白处取消本次对称选取
+      this.symmetryReferenceSelection = false;
+      this.selectedIds = [];
+      this.restoreSelection();
+      this.fabric.requestRenderAll();
+      this.callbacks.selected();
+      return;
+    }
     if (event.button === 0 && !event.ctrlKey && !event.shiftKey && !event.metaKey) {
       const target = this.fabric.searchPossibleTargets(this.fabric.getObjects(), position).target;
       const active = this.fabric.getActiveObject();
@@ -1747,20 +1976,21 @@ export class BoardCanvas {
         }
       }
     }
+    const currentGroup = this.selectedGroupId();
     if (active !== undefined && active.findControl(this.fabric.getViewportPoint(event))) {
-      return;
-    }
-    if (!event.shiftKey && !event.ctrlKey && !event.metaKey && this.selectedIds.length <= 1) {
-      const ids = this.overlapCandidates(position);
-      this.overlapClick = { x: event.clientX, y: event.clientY, ids: ids };
-      const first = findShape(this.document, ids[0] || "");
-      if (
-        first !== undefined &&
-        (first.kind === "text" || first.kind === "point") &&
-        !this.selectedIds.includes(first.id)
-      ) {
-        this.select(first.id, false);
+      // 按住手柄仍可拖动，原地松开时也能切换手柄下重叠的线条或成员
+      if (!event.shiftKey && !event.ctrlKey && !event.metaKey) {
+        const targets = this.clickCycleTargets(this.overlapCandidates(position));
+        if (targets.length > 1) {
+          this.overlapClick = {
+            x: event.clientX,
+            y: event.clientY,
+            targets: targets,
+            previousGroup: currentGroup
+          };
+        }
       }
+      return;
     }
     let actualId: string | undefined;
     if (actual !== undefined) {
@@ -1772,9 +2002,46 @@ export class BoardCanvas {
       this.select(actualId, true);
       return;
     }
+    if (
+      !event.shiftKey &&
+      actualId !== undefined &&
+      this.selectedIds.length > 1 &&
+      !this.selectedIds.includes(actualId)
+    ) {
+      const targets = this.clickCycleTargets(this.overlapCandidates(position));
+      this.overlapClick = {
+        x: event.clientX,
+        y: event.clientY,
+        targets: targets,
+        previousGroup: ""
+      };
+      this.select(actualId, false);
+      return;
+    }
+    if (!event.shiftKey && (this.selectedIds.length <= 1 || currentGroup !== "")) {
+      const rawIds = this.overlapCandidates(position);
+      const targets = this.clickCycleTargets(rawIds);
+      this.overlapClick = {
+        x: event.clientX,
+        y: event.clientY,
+        targets: targets,
+        previousGroup: currentGroup
+      };
+      const first = findShape(this.document, rawIds[0] || "");
+      if (
+        this.selectedIds.length <= 1 &&
+        first !== undefined &&
+        (first.kind === "text" || first.kind === "point") &&
+        first.group === "" &&
+        !this.selectedIds.includes(first.id)
+      ) {
+        this.select(first.id, false);
+      }
+    }
     this.selectionClick = null;
     if (
       !event.shiftKey &&
+      currentGroup === "" &&
       actualId !== undefined &&
       this.selectedIds.length > 1 &&
       this.selectedIds.includes(actualId)
@@ -1798,9 +2065,59 @@ export class BoardCanvas {
       return;
     }
     const shape = findShape(this.document, id);
-    if (shape !== undefined && shape.group !== "") {
+    if (shape !== undefined && shape.group !== "" && shape.id !== this.drilledMemberId) {
       this.select(id, false);
     }
+  }
+
+  /** 直接按图形几何查找线或点，兼容零宽度的竖直轴线 */
+  private findSymmetryReference(position: Point): Shape | undefined {
+    const radius = POINT_HIT_DISTANCE / this.viewport.zoom;
+    const objects = this.fabric.getObjects();
+    objects.reverse();
+    for (const object of objects) {
+      const id = this.ids.get(object);
+      if (id === undefined || !object.visible || !object.evented) {
+        continue;
+      }
+      const shape = findShape(this.document, id);
+      if (shape === undefined || shape.hidden) {
+        continue;
+      }
+      if (shape.kind === "point") {
+        const centerX = shape.x + shape.pointRadius;
+        const centerY = shape.y + shape.pointRadius;
+        if (Math.hypot(position.x - centerX, position.y - centerY) <= radius + shape.pointRadius) {
+          return shape;
+        }
+        continue;
+      }
+      if (shape.kind !== "line") {
+        continue;
+      }
+      const endpoints = getLinePoints(shape);
+      const start = endpoints[0];
+      const end = endpoints[1];
+      const directionX = end.x - start.x;
+      const directionY = end.y - start.y;
+      const lengthSquared = directionX * directionX + directionY * directionY;
+      if (lengthSquared === 0) {
+        continue;
+      }
+      let progress =
+        ((position.x - start.x) * directionX + (position.y - start.y) * directionY) / lengthSquared;
+      if (shape.lineType === "segment") {
+        progress = Math.max(0, Math.min(1, progress));
+      } else if (shape.lineType === "ray") {
+        progress = Math.max(0, progress);
+      }
+      const nearestX = start.x + progress * directionX;
+      const nearestY = start.y + progress * directionY;
+      if (Math.hypot(position.x - nearestX, position.y - nearestY) <= radius) {
+        return shape;
+      }
+    }
+    return undefined;
   }
 
   /** 松开、移动超过点击容差或切换工具时取消长按等待 */
@@ -1886,6 +2203,89 @@ export class BoardCanvas {
     return false;
   }
 
+  /** 判断指定图形所在组合是否包含两个及以上可见成员 */
+  private hasGroupSiblings(shape: Shape): boolean {
+    if (shape.group === "") {
+      return false;
+    }
+    let count = 0;
+    for (const member of this.document.shapes) {
+      if (member.group === shape.group && !member.hidden) {
+        count = count + 1;
+        if (count >= 2) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** 如果当前选区恰好完整对应一个多成员组合，返回该组合编号，否则返回空字符串 */
+  private selectedGroupId(): string {
+    if (this.selectedIds.length < 2) {
+      return "";
+    }
+    const first = findShape(this.document, this.selectedIds[0]);
+    if (first === undefined || first.group === "") {
+      return "";
+    }
+    const groupId = first.group;
+    for (const id of this.selectedIds) {
+      const item = findShape(this.document, id);
+      if (item === undefined || item.group !== groupId) {
+        return "";
+      }
+    }
+    for (const member of this.document.shapes) {
+      if (member.group === groupId && !member.hidden && !this.selectedIds.includes(member.id)) {
+        return "";
+      }
+    }
+    return groupId;
+  }
+
+  /** 按鼠标命中顺序构建同位置单击轮换列表，多成员组合先选整组再依次切换内部成员 */
+  private clickCycleTargets(ids: string[]): string[] {
+    const targets: string[] = [];
+    const seenGroups = new Set<string>();
+    for (const id of ids) {
+      const shape = findShape(this.document, id);
+      if (shape !== undefined && this.hasGroupSiblings(shape)) {
+        if (!seenGroups.has(shape.group)) {
+          seenGroups.add(shape.group);
+          targets.push("group:" + shape.group + ":" + id);
+        }
+      }
+      targets.push("single:" + id);
+    }
+    return targets;
+  }
+
+  /** 根据点击轮换目标切换到整组或单个内部成员 */
+  private applyClickTarget(target: string): void {
+    if (target.startsWith("group:")) {
+      const lastColon = target.lastIndexOf(":");
+      const memberId = target.slice(lastColon + 1);
+      this.drilledMemberId = "";
+      this.select(memberId, false);
+      return;
+    }
+    if (target.startsWith("single:")) {
+      const id = target.slice("single:".length);
+      const shape = findShape(this.document, id);
+      if (shape === undefined) {
+        return;
+      }
+      if (this.hasGroupSiblings(shape)) {
+        this.drilledMemberId = id;
+      } else {
+        this.drilledMemberId = "";
+      }
+      this.selectedIds = [id];
+      this.finishSelection();
+    }
+  }
+
   /** 用库的实际命中检查收集对象，文本框优先于同位置的线条 */
   private overlapCandidates(position: Point): string[] {
     const texts: string[] = [];
@@ -1952,6 +2352,8 @@ export class BoardCanvas {
         );
         if (distance < CLICK_DISTANCE) {
           this.selectedIds = [];
+          this.drilledMemberId = "";
+          this.overlapSelection.reset();
         }
       }
       this.holdPanning = false;
@@ -1968,13 +2370,22 @@ export class BoardCanvas {
     this.overlapClick = null;
     if (overlap !== null) {
       if (Math.hypot(event.clientX - overlap.x, event.clientY - overlap.y) < CLICK_DISTANCE) {
-        const id = this.overlapSelection.choose(
+        let skipKey: string | undefined;
+        if (
+          overlap.previousGroup !== "" &&
+          overlap.targets.length > 0 &&
+          overlap.targets[0].startsWith("group:" + overlap.previousGroup + ":")
+        ) {
+          skipKey = overlap.targets[0];
+        }
+        const chosen = this.overlapSelection.choose(
           { x: event.clientX, y: event.clientY },
-          overlap.ids
+          overlap.targets,
+          skipKey
         );
-        if (id !== undefined && overlap.ids.length > 1) {
-          // 等库结束本次鼠标手势，再切换到下一个重叠对象
-          queueMicrotask(this.select.bind(this, id, false));
+        if (chosen !== undefined && overlap.targets.length > 1) {
+          // 等库结束本次鼠标手势，再切换到下一个整组、内部成员或重叠对象
+          queueMicrotask(this.applyClickTarget.bind(this, chosen));
         }
       } else {
         this.overlapSelection.reset();
@@ -2066,6 +2477,9 @@ export class BoardCanvas {
     if (this.customVertices.length > 0) {
       this.feedback.setPolygon(this.customVertices, null, false);
     }
+    if (this.penNodes.length > 0) {
+      this.feedback.setPenPreview(this.penNodes, null, false);
+    }
   }
 
   /** 系统取消触控手势时撤回草稿和未完成变换 */
@@ -2156,7 +2570,9 @@ export class BoardCanvas {
       if (object !== undefined) {
         this.configureObject(shape, object);
         object.selectable =
-          this.fabric.selection || (this.tool === "curve" && shape.kind === "curve");
+          this.fabric.selection ||
+          ((this.tool === "curve" || this.tool === "pen") &&
+            (shape.kind === "curve" || shape.kind === "path"));
       }
     }
     if (this.fabric.isDrawingMode) {
@@ -2251,7 +2667,7 @@ export class BoardCanvas {
       if (shape.hidden) {
         continue;
       }
-      const object = createFabricShape(shape, this.viewBounds());
+      const object = createFabricShape(shape, this.viewBounds(), this.document.shapes);
       this.configureObject(shape, object);
       object.visible = !invalid.has(shape.id);
       this.fabric.add(object);

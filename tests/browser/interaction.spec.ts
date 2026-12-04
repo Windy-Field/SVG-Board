@@ -325,9 +325,91 @@ async function testControls(): Promise<void> {
   await runInteraction(runControls);
 }
 
+/** 检查多次点击同一位置切换集合整体与内部成员，并能直接点中组合外框内的独立对象 */
+async function runGroupCycleAndInnerHit(page: Page): Promise<void> {
+  const document = createDocument();
+  const leftMember = rectangle("左成员", 150, 200);
+  leftMember.group = "group-cycle-test";
+  const rightMember = rectangle("右成员", 480, 200);
+  rightMember.group = "group-cycle-test";
+  const innerStandalone = rectangle("框内独立对象", 340, 210);
+  innerStandalone.width = 90;
+  innerStandalone.height = 70;
+  document.shapes.push(leftMember, rightMember, innerStandalone);
+  await openDocument(page, document);
+
+  const memberPoint = await screenPoint(page, { x: 220, y: 245 });
+  await page.mouse.click(memberPoint.x, memberPoint.y);
+  await expect(page.locator("#selection-count")).toHaveText("已选择 2");
+
+  // 同位置再次点击从整组切入命中的单个内部成员
+  await page.mouse.click(memberPoint.x, memberPoint.y);
+  await expect(page.locator("#selection-count")).toHaveText("已选择 1");
+  await expect(page.getByRole("textbox", { name: "对象名称", exact: true })).toHaveValue("左成员");
+
+  // 钻取状态下拖动只移动当前内部成员，不动同组另一个对象
+  await drag(page, memberPoint, { x: memberPoint.x, y: memberPoint.y + 40 });
+  const afterMemberDrag = await savedDocument(page);
+  expect(afterMemberDrag.shapes[0].y).toBeCloseTo(240, 4);
+  expect(afterMemberDrag.shapes[1].y).toBe(200);
+
+  // 单击另一侧成员会先回到整组选区，再在整组选中时点击框内独立对象即可直接选中
+  const rightPoint = await screenPoint(page, { x: 550, y: 245 });
+  await page.mouse.click(rightPoint.x, rightPoint.y);
+  await expect(page.locator("#selection-count")).toHaveText("已选择 2");
+  const innerPoint = await screenPoint(page, { x: 385, y: 245 });
+  await page.mouse.click(innerPoint.x, innerPoint.y);
+  await expect(page.locator("#selection-count")).toHaveText("已选择 1");
+  await expect(page.getByRole("textbox", { name: "对象名称", exact: true })).toHaveValue(
+    "框内独立对象"
+  );
+}
+
 /** 检查线段和箭头中间拖动 */
 async function testStrokeDragging(): Promise<void> {
   await runInteraction(runStrokeDragging);
+}
+
+/** 同一端点也是整组选框的手柄，原地单击应依次选中两条线 */
+async function runGroupCycleAtEndpoint(page: Page): Promise<void> {
+  const document = createDocument();
+  const start = { x: 300, y: 250 };
+  const horizontal = createShape("line", start);
+  horizontal.name = "横线";
+  horizontal.width = 180;
+  horizontal.height = 0;
+  horizontal.group = "shared-endpoint";
+  const vertical = createShape("line", start);
+  vertical.name = "竖线";
+  vertical.width = 0;
+  vertical.height = 140;
+  vertical.group = horizontal.group;
+  vertical.layer = 1;
+  document.shapes.push(horizontal, vertical);
+  await openDocument(page, document);
+  const endpoint = await screenPoint(page, start);
+  const count = page.locator("#selection-count");
+  const name = page.getByRole("textbox", { name: "对象名称", exact: true });
+
+  await page.mouse.click(endpoint.x, endpoint.y);
+  await expect(count).toHaveText("已选择 2");
+  await page.mouse.click(endpoint.x, endpoint.y);
+  await expect(count).toHaveText("已选择 1");
+  await expect(name).toHaveValue("竖线");
+  await page.mouse.click(endpoint.x, endpoint.y);
+  await expect(name).toHaveValue("横线");
+  await page.mouse.click(endpoint.x, endpoint.y);
+  await expect(count).toHaveText("已选择 2");
+}
+
+/** 检查组合手柄和线条端点重合时还可以轮换成员 */
+async function testGroupCycleAtEndpoint(): Promise<void> {
+  await runInteraction(runGroupCycleAtEndpoint);
+}
+
+/** 检查集合整体与内部成员轮换切换 */
+async function testGroupCycleAndInnerHit(): Promise<void> {
+  await runInteraction(runGroupCycleAndInnerHit);
 }
 
 test("连续绘制保留工具并支持主动选择调整", testDrawSelect);
@@ -337,3 +419,5 @@ test("空格平移保留选区并恢复拖动", testPanSelection);
 test("组合成员可单独改属性且拖动保持整体", testGroupSelection);
 test("控制点缩放旋转保持选择", testControls);
 test("线段箭头可从笔画中间拖动", testStrokeDragging);
+test("多次点击同一位置切换集合整体与内部成员并可选中框内对象", testGroupCycleAndInnerHit);
+test("同一端点可轮换整组和两条线", testGroupCycleAtEndpoint);

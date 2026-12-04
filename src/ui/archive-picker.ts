@@ -1,5 +1,6 @@
 import type { Archive } from "../storage/archives";
 import { focusMenuOption } from "./menu-keyboard";
+import { createElement, ArrowUp, ArrowDown } from "lucide";
 
 // 存档菜单与窗口边缘的最小距离，单位为屏幕像素
 const MENU_MARGIN = 8;
@@ -105,4 +106,56 @@ export function renderArchivePicker(items: Archive[], active: string): void {
       trigger.title = archive.document.name;
     }
   }
+}
+
+/** 更新排序列表，移动后让焦点留在同一个存档上 */
+export function renderArchiveOrder(items: Archive[], movedId: string, direction?: string): void {
+  const list = document.getElementById("archive-order-list");
+  if (list === null) {
+    return;
+  }
+  list.replaceChildren();
+  for (let index = 0; index < items.length; index = index + 1) {
+    const archive = items[index];
+    const row = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = archive.document.name;
+    const up = createMoveButton(archive, "up", index === 0);
+    const down = createMoveButton(archive, "down", index === items.length - 1);
+    row.append(name, up, down);
+    list.append(row);
+    if (archive.id === movedId) {
+      if ((direction === "up" && !up.disabled) || down.disabled) {
+        up.focus();
+      } else {
+        down.focus();
+      }
+    }
+  }
+}
+
+/** 创建只调整顺序的按钮，用存档编号区分重名作品 */
+function createMoveButton(
+  archive: Archive,
+  direction: "up" | "down",
+  disabled: boolean
+): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "icon-button";
+  button.dataset.moveArchive = archive.id;
+  button.dataset.direction = direction;
+  button.disabled = disabled;
+  let label = "上移";
+  let icon = ArrowUp;
+  if (direction === "down") {
+    label = "下移";
+    icon = ArrowDown;
+  }
+  button.title = label;
+  button.setAttribute("aria-label", label + "「" + archive.document.name + "」");
+  const image = createElement(icon);
+  image.setAttribute("aria-hidden", "true");
+  button.append(image);
+  return button;
 }
