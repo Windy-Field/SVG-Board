@@ -52,10 +52,10 @@ import {
   resizeShape
 } from "../core/model";
 import {
-  DEFAULT_STROKE,
-  DEFAULT_FILL,
+  createBoardSettings,
   DEFAULT_POINT_RADIUS,
-  DEFAULT_POLYGON_SIDES,
+  MIN_ZOOM,
+  MAX_ZOOM,
   MIN_FONT_SIZE,
   MAX_FONT_SIZE
 } from "../core/model";
@@ -67,6 +67,7 @@ import {
 } from "../geometry/construction-tools";
 import type {
   BoardDocument,
+  BoardSettings,
   Bounds,
   ConstructionTool,
   PathNode,
@@ -76,10 +77,6 @@ import type {
   Viewport
 } from "../core/types";
 
-// 画布缩放下限，0.15 表示 15%
-const MIN_ZOOM = 0.15;
-// 画布缩放上限，4 表示 400%
-const MAX_ZOOM = 4;
 // 适应画布时四周预留的屏幕像素
 const CANVAS_MARGIN = 40;
 // 浅色画布使用的网格点颜色
@@ -123,7 +120,7 @@ export interface CanvasCallbacks {
   draftChanged(): void;
   constructed(result: ConstructionResult): void;
   selected(): void;
-  viewChanged(): void;
+  viewChanged(save?: boolean): void;
   editText(id: string): void;
   notify(message: string): void;
   toolChanged(tool: Tool): void;
@@ -162,12 +159,7 @@ export class BoardCanvas {
   selectedIds: string[] = [];
   tool: Tool = "select";
   viewport: Viewport = { x: CANVAS_MARGIN, y: CANVAS_MARGIN, zoom: 1 };
-  showGrid = true;
-  showAxes = true;
-  snap = true;
-  readOnly = false;
-  stroke = DEFAULT_STROKE;
-  fill = DEFAULT_FILL;
+  settings: BoardSettings;
   private host: HTMLElement;
   private fabric: EditorCanvas;
   private callbacks: CanvasCallbacks;
@@ -186,7 +178,6 @@ export class BoardCanvas {
   private spacePressed = false;
   private rightSelection: { start: BoardPoint; append: boolean } | null = null;
   private selectionClick: { id: string; x: number; y: number; ids: string[] } | null = null;
-  polygonSides = DEFAULT_POLYGON_SIDES;
   private customVertices: BoardPoint[] = [];
   private polygonPress: BoardPoint | null = null;
   private penNodes: PathNode[] = [];
@@ -214,6 +205,8 @@ export class BoardCanvas {
   constructor(host: HTMLElement, document: BoardDocument, callbacks: CanvasCallbacks) {
     this.host = host;
     this.document = document;
+    this.settings = document.settings || createBoardSettings();
+    document.settings = this.settings;
     this.callbacks = callbacks;
     const element = window.document.createElement("canvas");
     this.host.append(element);
@@ -284,7 +277,7 @@ export class BoardCanvas {
     this.fabric.setDimensions({ width: width, height: height });
     if (!this.initialFit) {
       this.initialFit = true;
-      this.fit();
+      this.restoreView();
       return;
     }
     // 改尺寸会清空画布，在浏览器显示这一帧前恢复内容
@@ -335,6 +328,12 @@ export class BoardCanvas {
   setDocument(document: BoardDocument): void {
     this.cancelGesture();
     this.document = document;
+    this.settings = document.settings || createBoardSettings();
+    document.settings = this.settings;
+    if (this.settings.readOnly) {
+      this.tool = "select";
+      this.callbacks.toolChanged("select");
+    }
     this.selectedIds = [];
     this.drilledMemberId = "";
     this.overlapSelection.reset();
@@ -344,7 +343,7 @@ export class BoardCanvas {
 
   /** 切换工具时取消半成品，选择工具启用库的变换能力 */
   setTool(tool: Tool): void {
-    if (this.readOnly && tool !== "select" && tool !== "hand") {
+    if (this.settings.readOnly && tool !== "select" && tool !== "hand") {
       return;
     }
     this.cancelGesture();
@@ -380,7 +379,7 @@ export class BoardCanvas {
     edges: ReadonlyMap<Shape, number>
   ): void {
     this.setTool(kind);
-    if (this.readOnly || sources.length === 0) {
+    if (this.settings.readOnly || sources.length === 0) {
       return;
     }
     if (kind === "segment") {
@@ -411,7 +410,7 @@ export class BoardCanvas {
   /** 进入只读前撤回未完成操作，保留查看和选择能力 */
   setReadOnly(readonly: boolean): void {
     this.cancelGesture();
-    this.readOnly = readonly;
+    this.settings.readOnly = readonly;
     if (readonly) {
       this.tool = "select";
       this.callbacks.toolChanged("select");
@@ -419,8 +418,19 @@ export class BoardCanvas {
     this.render();
   }
 
-  /** 将整个画板放进工作区，不改变项目尺寸 */
-  fit(): void {
+  /** 恢复已保存的视角，旧作品打开时自动适应画布 */
+  restoreView(): void {
+    const saved = this.settings.viewport;
+    if (saved === undefined) {
+      this.fit();
+      return;
+    }
+    this.viewport = Object.assign({}, saved);
+    this.applyViewport();
+  }
+
+  /** 将整个画板放进工作区，手动适应时保存新的视角 */
+  fit(save = false): void {
     const width = Math.max(CANVAS_MARGIN * 2, this.host.clientWidth - CANVAS_MARGIN * 2);
     const height = Math.max(CANVAS_MARGIN * 2, this.host.clientHeight - CANVAS_MARGIN * 2);
     let bounds = { x: 0, y: 0, width: this.document.width, height: this.document.height };
@@ -465,7 +475,7 @@ export class BoardCanvas {
     this.viewport.y =
       (this.host.clientHeight - bounds.height * this.viewport.zoom) / 2 -
       bounds.y * this.viewport.zoom;
-    this.applyViewport();
+    this.applyViewport(save);
   }
 
   /** 使用库的缩放 API，保持指定屏幕位置下的画布坐标不变 */
@@ -481,12 +491,12 @@ export class BoardCanvas {
     this.viewport.x = transform[4];
     this.viewport.y = transform[5];
     this.refreshExtendedLines();
-    this.callbacks.viewChanged();
+    this.callbacks.viewChanged(true);
     this.fabric.renderAll();
   }
 
   /** 将模型中的视角写入库，同步状态栏 */
-  private applyViewport(): void {
+  private applyViewport(save = false): void {
     this.fabric.setViewportTransform([
       this.viewport.zoom,
       0,
@@ -496,7 +506,7 @@ export class BoardCanvas {
       this.viewport.y
     ]);
     this.refreshExtendedLines();
-    this.callbacks.viewChanged();
+    this.callbacks.viewChanged(save);
     this.fabric.renderAll();
   }
 
@@ -701,7 +711,7 @@ export class BoardCanvas {
     }
     let fixed = false;
     for (const shape of this.getSelectedShapes()) {
-      if (this.readOnly || shape.locked) {
+      if (this.settings.readOnly || shape.locked) {
         fixed = true;
       }
     }
@@ -725,7 +735,7 @@ export class BoardCanvas {
       return;
     }
     const shape = findShape(this.document, id);
-    if (shape === undefined || shape.locked || this.readOnly) {
+    if (shape === undefined || shape.locked || this.settings.readOnly) {
       return;
     }
     if (shape.kind === "function") {
@@ -839,7 +849,7 @@ export class BoardCanvas {
       this.handleTransforming();
       return;
     }
-    if (this.snap) {
+    if (this.settings.snap) {
       let position = {
         x: Math.round(center.x / GRID_SIZE) * GRID_SIZE,
         y: Math.round(center.y / GRID_SIZE) * GRID_SIZE
@@ -856,7 +866,7 @@ export class BoardCanvas {
 
   /** 完成变换后恢复统一尺寸表示，只记录一次操作历史 */
   private handleModified(event: { action?: string }): void {
-    if (this.rebuilding || this.readOnly) {
+    if (this.rebuilding || this.settings.readOnly) {
       return;
     }
     const endpoint = event.action === "endpoint";
@@ -928,8 +938,12 @@ export class BoardCanvas {
   /** 锁定对象和构造对象仍可选择，但不能通过控制点破坏关系 */
   private configureObject(shape: Shape, object: FabricObject): void {
     const fixed =
-      this.readOnly || isConstructionTool(this.tool) || shape.locked || shape.kind === "function";
-    const stretchable = !this.readOnly && this.tool === "select" && isConstructionLine(shape);
+      this.settings.readOnly ||
+      isConstructionTool(this.tool) ||
+      shape.locked ||
+      shape.kind === "function";
+    const stretchable =
+      !this.settings.readOnly && this.tool === "select" && isConstructionLine(shape);
     object.set({
       selectable: this.tool === "select",
       evented: true,
@@ -960,7 +974,8 @@ export class BoardCanvas {
       controls.install(object);
     }
     if (object instanceof Textbox) {
-      object.editable = !this.readOnly && !shape.locked && shape.textDirection !== "vertical";
+      object.editable =
+        !this.settings.readOnly && !shape.locked && shape.textDirection !== "vertical";
     }
     if (this.tool === "select") {
       object.hoverCursor = "move";
@@ -978,12 +993,12 @@ export class BoardCanvas {
 
   /** 让端点控制器读取当前吸附开关，不复制一份状态 */
   private isSnapEnabled(): boolean {
-    return this.snap;
+    return this.settings.snap;
   }
 
   /** 控制器与快捷键共用只读状态，不另设一份编辑权限 */
   private canEdit(): boolean {
-    return !this.readOnly;
+    return !this.settings.readOnly;
   }
 
   /** 端点拖动只更新关联预览，松开时统一保存历史 */
@@ -1004,10 +1019,10 @@ export class BoardCanvas {
     return snapPosition(
       this.document,
       position,
-      this.snap,
+      this.settings.snap,
       this.viewport.zoom,
       excluded,
-      this.showAxes
+      this.settings.showAxes
     );
   }
 
@@ -1020,8 +1035,8 @@ export class BoardCanvas {
     const snapped = this.snapPoint(position, "");
     const point = createShape("point", snapped);
     this.attachPointAt(point, position);
-    point.stroke = this.stroke;
-    point.fill = this.fill;
+    point.stroke = this.settings.stroke;
+    point.fill = this.settings.fill;
     point.layer = this.document.shapes.length;
     point.name = nextPointName(this.document);
     point.text = point.name;
@@ -1313,10 +1328,10 @@ export class BoardCanvas {
         shape.name = "射线";
       }
     }
-    shape.stroke = this.stroke;
-    shape.fill = this.fill;
+    shape.stroke = this.settings.stroke;
+    shape.fill = this.settings.fill;
     shape.layer = this.document.shapes.length;
-    shape.sides = this.polygonSides;
+    shape.sides = this.settings.polygonSides;
     if (shape.kind === "text") {
       shape.text = "文字";
       if (this.tool === "vertical-text") {
@@ -1378,7 +1393,7 @@ export class BoardCanvas {
       const screen = this.fabric.getViewportPoint(event.e);
       this.viewport.x = gesture.view.x + screen.x - gesture.screen.x;
       this.viewport.y = gesture.view.y + screen.y - gesture.screen.y;
-      this.applyViewport();
+      this.applyViewport(true);
       return;
     }
     this.updateDrawingSize(gesture, shape, event.e);
@@ -1469,7 +1484,7 @@ export class BoardCanvas {
 
   /** 将库生成的平滑画笔路径保存到模型 */
   private handlePathCreated(event: { path: Path }): void {
-    if (this.readOnly) {
+    if (this.settings.readOnly) {
       this.fabric.remove(event.path);
       return;
     }
@@ -1488,7 +1503,7 @@ export class BoardCanvas {
     shape.width = object.width;
     shape.height = object.height;
     shape.path = path;
-    shape.stroke = this.stroke;
+    shape.stroke = this.settings.stroke;
     shape.fill = "none";
     shape.layer = this.document.shapes.length;
     smoothShapePath(shape);
@@ -1765,9 +1780,9 @@ export class BoardCanvas {
     }
     const shape = createShape("path", { x: 0, y: 0 });
     shape.name = "钢笔路径";
-    shape.stroke = this.stroke;
+    shape.stroke = this.settings.stroke;
     if (closed) {
-      shape.fill = this.fill;
+      shape.fill = this.settings.fill;
     } else {
       shape.fill = "none";
     }
@@ -1799,8 +1814,8 @@ export class BoardCanvas {
     shape.points = this.customVertices;
     shape.sides = shape.points.length;
     fitPolygon(shape);
-    shape.stroke = this.stroke;
-    shape.fill = this.fill;
+    shape.stroke = this.settings.stroke;
+    shape.fill = this.settings.fill;
     shape.layer = this.document.shapes.length;
     this.document.shapes.push(shape);
     this.clearPolygon();
@@ -1859,15 +1874,15 @@ export class BoardCanvas {
 
   /** 双击图形编辑标签，独立文字继续使用库的原生文字编辑 */
   private handleDoubleClick(event: TPointerEventInfo<TPointerEvent>): void {
-    if (this.tool === "custom-polygon" && !this.readOnly && !this.spacePressed) {
+    if (this.tool === "custom-polygon" && !this.settings.readOnly && !this.spacePressed) {
       this.finishPolygon();
       return;
     }
-    if (this.tool === "pen" && !this.readOnly && !this.spacePressed) {
+    if (this.tool === "pen" && !this.settings.readOnly && !this.spacePressed) {
       this.finishPen(false);
       return;
     }
-    if (this.readOnly || event.target === undefined || this.tool !== "select") {
+    if (this.settings.readOnly || event.target === undefined || this.tool !== "select") {
       return;
     }
     const id = this.ids.get(event.target);
@@ -1948,7 +1963,7 @@ export class BoardCanvas {
       return;
     }
     if (
-      !this.readOnly &&
+      !this.settings.readOnly &&
       !event.shiftKey &&
       !event.ctrlKey &&
       !event.metaKey &&
@@ -2133,7 +2148,7 @@ export class BoardCanvas {
       const bounds = this.host.getBoundingClientRect();
       this.viewport.x = this.gesture.view.x + event.clientX - bounds.left - this.gesture.screen.x;
       this.viewport.y = this.gesture.view.y + event.clientY - bounds.top - this.gesture.screen.y;
-      this.applyViewport();
+      this.applyViewport(true);
       event.preventDefault();
       event.stopImmediatePropagation();
       return;
@@ -2504,6 +2519,12 @@ export class BoardCanvas {
     if (target instanceof HTMLElement && target.isContentEditable) {
       return true;
     }
+    if (
+      target instanceof HTMLElement &&
+      target.closest("#page-picker-button, #page-picker") !== null
+    ) {
+      return true;
+    }
     if (window.document.querySelector("dialog[open]") !== null) {
       return true;
     }
@@ -2577,7 +2598,7 @@ export class BoardCanvas {
     }
     if (this.fabric.isDrawingMode) {
       const brush = new PencilBrush(this.fabric);
-      brush.color = this.stroke;
+      brush.color = this.settings.stroke;
       brush.width = PENCIL_WIDTH;
       this.fabric.freeDrawingBrush = brush;
     }
@@ -2596,7 +2617,7 @@ export class BoardCanvas {
     }
     this.viewport.x = this.viewport.x - event.e.deltaX;
     this.viewport.y = this.viewport.y - event.e.deltaY;
-    this.applyViewport();
+    this.applyViewport(true);
   }
 
   /** 只绘制当前视口内的无限网格，跳过工作区边缘的点 */
@@ -2607,7 +2628,7 @@ export class BoardCanvas {
     context.save();
     context.fillStyle = this.document.background;
     context.fillRect(0, 0, width, height);
-    if (this.showGrid) {
+    if (this.settings.showGrid) {
       let spacing = GRID_SIZE * this.viewport.zoom;
       while (spacing < MIN_GRID_SPACING) {
         spacing = spacing * 2;
@@ -2637,7 +2658,7 @@ export class BoardCanvas {
         }
       }
     }
-    if (this.showAxes) {
+    if (this.settings.showAxes) {
       drawAxes(context, this.viewport, width, height);
     }
     context.restore();

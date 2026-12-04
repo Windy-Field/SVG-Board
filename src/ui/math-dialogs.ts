@@ -169,7 +169,7 @@ function createCoordinateShape(position: Point, pending: Shape[]): Shape {
   shape.coordinatePoint = true;
   shape.name = nextPointName(canvas.document, pending);
   shape.text = shape.name;
-  shape.stroke = canvas.stroke;
+  shape.stroke = canvas.settings.stroke;
   return shape;
 }
 
@@ -203,7 +203,7 @@ function createFitShapes(text: string, minimum: number, maximum: number): Shape[
   }
   shape.relation = { kind: "fit", sources: ids };
   shape.name = "拟合函数";
-  shape.stroke = canvas.stroke;
+  shape.stroke = canvas.settings.stroke;
   additions.push(shape);
   return additions;
 }
@@ -230,7 +230,7 @@ function createMathShapes(text: string): Shape[] {
     degree: 0,
     coefficients: []
   });
-  shape.stroke = canvas.stroke;
+  shape.stroke = canvas.settings.stroke;
   additions.push(shape);
   return additions;
 }
@@ -238,7 +238,7 @@ function createMathShapes(text: string): Shape[] {
 /** 整批对象校验成功后一起写入，创建操作只产生一条撤销记录 */
 function handleSubmit(event: SubmitEvent): void {
   event.preventDefault();
-  if (canvas.readOnly) {
+  if (canvas.settings.readOnly) {
     return;
   }
   try {
@@ -266,7 +266,7 @@ function handleSubmit(event: SubmitEvent): void {
     for (const shape of additions) {
       addPointLabel(canvas.document, shape);
     }
-    canvas.showAxes = true;
+    canvas.settings.showAxes = true;
     canvas.setTool("select");
     canvas.render();
     changed();

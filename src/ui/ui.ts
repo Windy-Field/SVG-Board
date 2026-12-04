@@ -56,6 +56,7 @@ import {
 } from "../core/model";
 import { AlignLeft, AlignCenter, AlignRight, ChevronDown } from "lucide";
 import { setupArchivePicker } from "./archive-picker";
+import { setupPagePicker } from "./page-picker";
 import { MAX_NAME_LENGTH, MAX_TEXT_LENGTH, MAX_DESCRIPTION_LENGTH } from "../core/model";
 import { Axis3d, ChartSpline, ChartScatter } from "lucide";
 import { History, Play, Pause, SkipBack, SkipForward } from "lucide";
@@ -333,7 +334,10 @@ export function mountInterface(): void {
     </header>
     <main class="workspace">
       <nav class="tools" aria-label="绘图工具">${toolButtons}<div class="tool-divider"></div><div class="geometry-tools" role="group" aria-label="几何构造">${constructionButtons}</div><div class="tool-divider"></div><button type="button" id="component-picker-button" class="tool-button" popovertarget="component-picker" aria-controls="component-picker" aria-expanded="false" aria-label="组件库" title="组件库">${icon("shapes")}<span class="tool-more" aria-hidden="true"></span></button><div class="tool-divider"></div><label class="toolbar-color" title="新图形描边颜色"><input id="tool-stroke" type="color" value="${DEFAULT_STROKE}" aria-label="新图形描边颜色" /></label></nav>
-      <section id="canvas-host" class="canvas-host" aria-label="画布工作区"><span class="canvas-label">无限画布</span></section>
+      <section id="canvas-host" class="canvas-host" aria-label="画布工作区">
+        <span class="canvas-label">无限画布</span>
+        <button type="button" id="page-picker-button" class="page-picker-button" popovertarget="page-picker" aria-controls="page-picker" title="页面管理"><span id="page-picker-label">第 1 / 1 页</span>${icon("chevron-down")}</button>
+      </section>
       <button type="button" class="icon-button inspector-toggle" id="inspector-button" data-action="toggle-inspector" aria-label="说明" title="说明" aria-pressed="true" aria-expanded="true" aria-controls="inspector">${icon("book-open")}</button>
       <aside class="inspector" id="inspector" aria-label="说明">
         <div class="inspector-tabs"><button type="button" id="properties-tab" class="active" data-action="tab-properties" aria-pressed="true">属性</button><button type="button" id="objects-tab" data-action="tab-objects" aria-pressed="false">对象管理 <span id="object-manager-count">0</span></button><button type="button" id="description-tab" data-action="tab-description" aria-pressed="false">说明</button></div>
@@ -362,6 +366,10 @@ export function mountInterface(): void {
     <div id="tool-menu" class="tool-menu" popover="manual" role="group" aria-label="工具模式"></div>
     <section id="component-picker" class="component-picker" popover="auto" aria-label="组件库"></section>
     <div id="archive-options" class="archive-options" popover="auto" role="listbox" aria-label="画图存档选项"></div>
+    <section id="page-picker" class="page-picker" popover="auto" aria-label="页面管理">
+      <ol id="page-picker-list" class="page-list"></ol>
+      <div class="page-picker-actions">${commandButton("page-add", "新建页面", "plus")} ${commandButton("page-duplicate", "复制当前页", "copy")}</div>
+    </section>
     <dialog id="archive-order-dialog" aria-labelledby="archive-order-title"><div class="dialog-heading"><h2 id="archive-order-title">存档排序</h2>${commandButton("close-archive-order", "关闭存档排序", "x")}</div><ol id="archive-order-list" class="archive-order-list"></ol></dialog>
     <dialog id="symbol-dialog" aria-labelledby="symbol-title"><form id="symbol-form"><div class="dialog-heading"><h2 id="symbol-title">存为组件</h2>${commandButton("close-symbol", "取消保存组件", "x")}</div><label for="symbol-name">组件名称</label><input id="symbol-name" maxlength="${MAX_NAME_LENGTH}" required autofocus /><p id="symbol-error" class="dialog-feedback" data-state="error" role="status"></p><div class="dialog-actions"><button type="submit" class="primary-button">保存组件</button></div></form></dialog>
     <input id="symbol-file" type="file" accept=".svg,image/svg+xml" hidden />
@@ -377,6 +385,7 @@ export function mountInterface(): void {
   window.setInterval(updateClock, CLOCK_INTERVAL);
   setupToolGroups();
   setupArchivePicker();
+  setupPagePicker();
   setupComponentPicker();
 }
 

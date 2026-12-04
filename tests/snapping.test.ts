@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDocument, createShape } from "../src/core/model";
+import { createBoardSettings, createDocument, createShape } from "../src/core/model";
 import { constructShape } from "../src/core/commands";
 import { snapPosition } from "../src/geometry/snapping";
 import { archiveContent } from "../src/storage/archive-content";
@@ -59,6 +59,15 @@ function testArchiveContent(): void {
   const first = createGeometryTemplate();
   const second = createGeometryTemplate();
   assert.equal(archiveContent(first), archiveContent(second));
+  second.settings = createBoardSettings();
+  second.settings.viewport = { x: 20, y: -30, zoom: 1.5 };
+  assert.equal(archiveContent(first), archiveContent(second));
+  second.settings.snap = false;
+  assert.notEqual(archiveContent(first), archiveContent(second));
+  second.settings.snap = true;
+  second.width = first.width + 100;
+  assert.notEqual(archiveContent(first), archiveContent(second));
+  second.width = first.width;
   second.shapes[1].x = second.shapes[1].x + 10;
   assert.notEqual(archiveContent(first), archiveContent(second));
 }

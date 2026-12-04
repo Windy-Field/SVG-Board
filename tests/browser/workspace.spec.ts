@@ -217,7 +217,10 @@ async function checkLines(page: Page): Promise<void> {
   expect(moved.shapes[7].relation.kind).toBe("none");
   expect(moved.shapes[7].y).toBeGreaterThanOrEqual(connector.y + 39);
   await page.getByRole("button", { name: "新建画板", exact: true }).click();
-  await page.getByRole("button", { name: "自动吸附", exact: true }).click();
+  await expect(page.getByRole("button", { name: "自动吸附", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
   await mode(page, "lines", "箭头");
   const start = await screen(page, { x: 203, y: 207 });
   const end = await screen(page, { x: 497, y: 217 });
@@ -459,7 +462,8 @@ async function checkPolygonPreview(page: Page): Promise<void> {
   await expect.poll(hasPreviewInk.bind(null, page, vertical)).toBe(false);
   await expect(page.locator("#object-count")).toHaveText("0 个对象");
 
-  await page.getByRole("button", { name: "自定义多边形", exact: true }).click();
+  const polygonButton = page.locator('.tools [data-tool-group="polygons"]');
+  await polygonButton.click();
   await page.mouse.click(first.x, first.y);
   await page.mouse.click(second.x, second.y);
   await page.mouse.click(third.x, third.y);
@@ -470,10 +474,7 @@ async function checkPolygonPreview(page: Page): Promise<void> {
   const document = await saved(page);
   expect(document.shapes.length).toBe(1);
   expect(document.shapes[0].points.length).toBe(3);
-  await expect(page.getByRole("button", { name: "自定义多边形", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true"
-  );
+  await expect(polygonButton).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "撤销", exact: true }).click();
   await expect(page.locator("#object-count")).toHaveText("0 个对象");
 }
@@ -527,7 +528,8 @@ async function checkTextAndDescription(page: Page): Promise<void> {
     throw new Error("保存内容缺少边界");
   }
   expect(savedText.contentBounds.x).toBeLessThan(-300);
-  expect(savedText.width).toBeLessThan(1200);
+  expect(savedText.contentBounds.width).toBeLessThan(1200);
+  expect(savedText.width).toBe(1200);
   const before = await page.locator("#canvas-host").boundingBox();
   await page.locator("#inspector-button").click();
   await expect(page.locator("#inspector")).toBeHidden();
@@ -574,6 +576,8 @@ async function checkBend(page: Page): Promise<void> {
 /** 验证重复空白存档、内置作品和删除按钮悬停状态 */
 async function checkArchiveDuplicates(page: Page): Promise<void> {
   await openBoard(page, createDocument());
+  await page.getByRole("button", { name: "自动吸附", exact: true }).click();
+  await saved(page);
   await expect(page.locator("#archive-options [role=option]")).toHaveCount(4);
   await expect(page.getByRole("heading", { name: "参考示例", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "新建画板", exact: true }).click();
@@ -657,12 +661,11 @@ async function checkDrawingSizes(page: Page): Promise<void> {
 async function checkWorkspaceScreenshot(page: Page): Promise<void> {
   await page.setViewportSize(WORKSPACE_SCREENSHOT_SIZE);
   await openBoard(page, createDocument());
-  await page.locator("#snap-button").click();
-  await page.locator("#grid-button").click();
-  await page.locator("#axes-button").click();
   await selectArchive(page, MICROPROGRAM_NAME);
   const title = page.locator("#document-name");
   await expect(title).toHaveValue(MICROPROGRAM_NAME);
+  await page.locator("#grid-button").click();
+  await page.locator("#axes-button").click();
   await page.getByRole("button", { name: "适应画布", exact: true }).click();
   await page.mouse.move(0, 0);
   await expect(page.locator("#message")).toBeHidden();
@@ -2013,12 +2016,36 @@ async function checkProjectFileSave(page: Page): Promise<void> {
   const save = page.getByRole("button", { name: "保存项目", exact: true });
   await title.fill("磁盘初稿");
   await title.press("Tab");
+  const canvas = page.locator("#canvas-host");
+  await page.getByRole("button", { name: "显示网格", exact: true }).click();
+  await page.getByRole("button", { name: "显示坐标轴", exact: true }).click();
+  const width = page.getByRole("spinbutton", { name: "画板宽度", exact: true });
+  await width.fill("1400");
+  await width.press("Tab");
+  await page.getByRole("button", { name: "放大画布", exact: true }).click();
+  const zoom = await canvas.getAttribute("data-zoom");
+  await page.getByRole("button", { name: "只读模式", exact: true }).click();
   await save.click();
   await expect(page.locator("#message")).toHaveText("已保存到本地文件");
-  expect(parseDocument(await page.evaluate(readWrittenProject)).name).toBe("磁盘初稿");
+  const written = parseDocument(await page.evaluate(readWrittenProject));
+  expect(written.name).toBe("磁盘初稿");
+  expect(written.width).toBe(1400);
+  expect(written.settings).toMatchObject({
+    snap: false,
+    showGrid: false,
+    showAxes: false,
+    readOnly: true
+  });
+  await page.getByRole("button", { name: "只读模式", exact: true }).click();
   await page.getByRole("button", { name: "新建画板", exact: true }).click();
   await page.getByRole("button", { name: "打开作品", exact: true }).click();
   await expect(title).toHaveValue("磁盘初稿");
+  await expect(canvas).toHaveAttribute("data-zoom", zoom || "");
+  await expect(page.locator("#snap-button")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#grid-button")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#axes-button")).toHaveAttribute("aria-pressed", "false");
+  await expect(title).toBeDisabled();
+  await page.getByRole("button", { name: "只读模式", exact: true }).click();
   await title.fill("磁盘修订稿");
   await page.keyboard.press("Control+s");
   await expect(page.locator("#message")).toHaveText("已保存到本地文件");

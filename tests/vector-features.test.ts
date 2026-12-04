@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import { createDocument, createShape } from "../src/core/model";
+import { createBoardSettings, createDocument, createShape, MAX_ZOOM } from "../src/core/model";
 import { parseDocument } from "../src/storage/document";
 import {
   applySceneNodesToShape,
@@ -69,6 +69,30 @@ function testDocumentRoundTrip(): void {
   assert.deepEqual(restored, board);
 }
 test("新增矢量属性与扩展结构往返校验", testDocumentRoundTrip);
+
+/** 校验编辑设置可完整恢复，旧文件可以缺少设置，错误值不会进入画板 */
+function testBoardSettings(): void {
+  const board = createDocument();
+  assert.equal(parseDocument(JSON.stringify(board)).settings, undefined);
+  const settings = createBoardSettings();
+  settings.snap = false;
+  settings.showGrid = false;
+  settings.stroke = "#123456";
+  settings.fill = "none";
+  settings.readOnly = true;
+  settings.polygonSides = 7;
+  settings.inspectorOpen = false;
+  settings.viewport = { x: -430, y: 160, zoom: 1.8 };
+  board.settings = settings;
+  assert.deepEqual(parseDocument(JSON.stringify(board)).settings, settings);
+  settings.viewport.zoom = MAX_ZOOM + 1;
+  /** 尝试读取超出缩放范围的作品 */
+  function readInvalidZoom(): void {
+    parseDocument(JSON.stringify(board));
+  }
+  assert.throws(readInvalidZoom);
+}
+test("作品设置保存后完整恢复并兼容旧文件", testBoardSettings);
 
 /** 旧作品不再显示辅助线，对称副本断开关联但保留已保存的几何数据 */
 function testLegacyDrawingSettings(): void {

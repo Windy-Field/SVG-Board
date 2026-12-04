@@ -14,6 +14,8 @@
   --tool-swatch-size: 32px;
   /* 工具分组小分割线宽度 */
   --tool-divider-width: 26px;
+  /* 页码菜单首选宽度，窄屏按按钮位置缩小 */
+  --page-picker-width: 224px;
   /* 颜色属性行左侧文字标签宽度 */
   --color-label-width: 88px;
   /* 颜色预览小方块尺寸 */
@@ -244,6 +246,45 @@
   box-shadow: var(--shadow-sm);
 }
 
+.page-picker-button {
+  position: absolute;
+  right: var(--space-md);
+  bottom: var(--space-md);
+  z-index: var(--z-raised);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--compact-gap);
+  min-height: var(--control-height);
+  padding: 0 var(--space-sm);
+  background: var(--color-paper);
+  box-shadow: var(--shadow-sm);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.page-picker-button svg {
+  rotate: 180deg;
+}
+
+.workspace.inspector-hidden .page-picker-button {
+  right: calc(var(--space-md) + var(--control-height) + var(--compact-gap));
+}
+
+.page-picker {
+  position: fixed;
+  inset: auto;
+  width: var(--page-picker-width);
+  margin: 0;
+  padding: var(--space-sm);
+  overflow: auto;
+  touch-action: pan-y;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-md);
+}
+
 /* 右侧属性、对象与说明检查器，保持固定宽度避免切换闪白 */
 .inspector {
   display: flex;
@@ -340,8 +381,7 @@
 .inspector .color-code,
 .inspector .object-row button,
 .inspector .text-button,
-.inspector .multi-actions button,
-.inspector .page-list button {
+.inspector .multi-actions button {
   font-size: var(--text-md);
 }
 
@@ -527,7 +567,7 @@ input[type="checkbox"] {
   box-shadow: var(--shadow-xs);
 }
 
-/* SVG 源码编辑区与多页画板列表 */
+/* SVG 源码编辑区 */
 .svg-source-editor {
   width: 100%;
   min-height: var(--svg-source-min-height);
@@ -548,7 +588,7 @@ input[type="checkbox"] {
   border-color: var(--color-accent);
 }
 
-.page-list button {
+.page-list button[data-page-id] {
   min-height: var(--control-height);
   padding: var(--space-xs) var(--space-sm);
   background: var(--color-surface-subtle);
@@ -559,7 +599,9 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: var(--control-gap);
-  margin-bottom: var(--field-gap);
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
 .page-item {
@@ -568,19 +610,35 @@ input[type="checkbox"] {
   gap: var(--compact-gap);
 }
 
-.page-item > button:first-child {
+.page-item > button[data-page-id] {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
+  white-space: nowrap;
 }
 
-.page-item.active > button:first-child {
+.page-item [aria-current="page"] {
   background: var(--color-selected);
   border-color: var(--color-accent);
   color: var(--color-accent);
   font-weight: 600;
+}
+
+.page-item > span {
+  width: 100%;
+  padding: var(--space-sm);
+  border-radius: var(--radius-control);
+}
+
+.page-picker-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--compact-gap);
+  margin-top: var(--space-sm);
+  padding-top: var(--space-xs);
+  border-top: 1px solid var(--color-rule-soft);
 }
 
 .relationship-status {
@@ -754,6 +812,11 @@ input[type="checkbox"] {
     width: min(280px, calc(100% - var(--rail-width-mobile)));
     z-index: var(--z-raised);
     box-shadow: var(--shadow-lg);
+  }
+
+  .page-picker-button {
+    right: calc(var(--space-md) + var(--control-height) + var(--compact-gap));
+    z-index: calc(var(--z-raised) + 1);
   }
 
   .tools .tool-button,

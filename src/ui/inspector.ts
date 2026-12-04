@@ -523,38 +523,7 @@ function renderSvgCodeSection(document: BoardDocument, selected: Shape[]): strin
   );
 }
 
-/** 生成多页画板管理区块，单页作品保持简洁并可按需新增页面 */
-function renderPagesSection(document: BoardDocument): string {
-  let listMarkup = "";
-  if (document.pages !== undefined && document.pages.length > 0) {
-    listMarkup = '<div class="page-list">';
-    for (const page of document.pages) {
-      let rowClass = "page-item";
-      if (page.id === document.activePageId) {
-        rowClass = "page-item active";
-      }
-      listMarkup =
-        listMarkup +
-        '<div class="' +
-        rowClass +
-        '"><button type="button" data-page-id="' +
-        escapeHtml(page.id) +
-        '">' +
-        escapeHtml(page.name) +
-        '</button><button type="button" class="icon-button" data-delete-page="' +
-        escapeHtml(page.id) +
-        '" aria-label="删除页面" title="删除页面"><i data-lucide="trash-2" aria-hidden="true"></i></button></div>';
-    }
-    listMarkup = listMarkup + "</div>";
-  }
-  return (
-    '<section class="property-section"><h2>多页画板</h2>' +
-    listMarkup +
-    '<div class="multi-actions"><button type="button" data-action="page-add">新建页面</button><button type="button" data-action="page-duplicate">复制当前页</button></div></section>'
-  );
-}
-
-/** 无选区时显示画板尺寸、多页管理和源码 */
+/** 无选区时显示画板尺寸、底色和源码 */
 function renderBoardProperties(document: BoardDocument): string {
   return (
     '<section class="property-section"><div class="section-title"><h2>画板</h2><span>01</span></div><div class="property-grid">' +
@@ -563,7 +532,6 @@ function renderBoardProperties(document: BoardDocument): string {
     "</div>" +
     colorField("画布颜色", "background", document.background) +
     "</section>" +
-    renderPagesSection(document) +
     renderSvgCodeSection(document, [])
   );
 }

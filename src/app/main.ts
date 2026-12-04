@@ -43,6 +43,7 @@ import { addPointLabel } from "../objects/point-labels";
 import { detachLabel } from "../objects/shape-labels";
 import { syncLiveEntry } from "./live-entry";
 import { renderArchiveOrder, renderArchivePicker } from "../ui/archive-picker";
+import { closePagePicker, renderPagePicker } from "../ui/page-picker";
 import { closeComponentPicker, renderCustomComponents } from "../ui/component-picker";
 import { validConstructionSources } from "../geometry/construction-tools";
 import { openMathDialog, setupMathDialogs } from "../ui/math-dialogs";
@@ -179,7 +180,12 @@ function saveBeforeLeaving(): boolean {
 /** 更新状态栏、属性和对象管理列表 */
 function refreshPanels(): void {
   const selected = board.getSelectedShapes();
-  getElement("axes-button").setAttribute("aria-pressed", String(board.showAxes));
+  getElement("axes-button").setAttribute("aria-pressed", String(board.settings.showAxes));
+  getElement("grid-button").setAttribute("aria-pressed", String(board.settings.showGrid));
+  getElement("snap-button").setAttribute("aria-pressed", String(board.settings.snap));
+  getElement("readonly-button").setAttribute("aria-pressed", String(board.settings.readOnly));
+  getInput("tool-stroke").value = board.settings.stroke;
+  renderPagePicker(board.document, board.settings.readOnly);
   getInput("document-name").value = board.document.name;
   getElement("object-count").textContent = board.document.shapes.length + " 个对象";
   getElement("object-manager-count").textContent = String(board.document.shapes.length);
@@ -190,11 +196,15 @@ function refreshPanels(): void {
   }
   renderCustomComponents(board.document.symbols);
   renderProperties(board.document, selected);
-  updateDescription(board.document.description, board.readOnly);
+  updateDescription(board.document.description, board.settings.readOnly);
   refreshTextToolbar();
   const selection = board.selectedIds.join(",");
   if (selected.length > 0 && selection !== previousSelection && board.tool === "select") {
     setSidebar(true);
+    if (board.settings.inspectorOpen === false) {
+      board.settings.inspectorOpen = true;
+      scheduleSave();
+    }
     if (getElement("objects-panel").hidden) {
       getElement("description-panel").hidden = true;
       getElement("properties-panel").hidden = false;
@@ -208,10 +218,10 @@ function refreshPanels(): void {
   const undo = document.querySelector('[data-action="undo"]');
   const redo = document.querySelector('[data-action="redo"]');
   if (undo instanceof HTMLButtonElement) {
-    undo.disabled = board.readOnly || !history.canUndo();
+    undo.disabled = board.settings.readOnly || !history.canUndo();
   }
   if (redo instanceof HTMLButtonElement) {
-    redo.disabled = board.readOnly || !history.canRedo();
+    redo.disabled = board.settings.readOnly || !history.canRedo();
   }
   const invalid = updateRelations(board.document);
   const status = getElement("construction-status");
@@ -230,8 +240,8 @@ function commit(): void {
   refreshPanels();
 }
 
-/** 视口变化只更新缩放数值，不把缩放写入操作历史 */
-function refreshViewport(): void {
+/** 更新比例尺，手动平移或缩放时也记住视角 */
+function refreshViewport(save = false): void {
   if (board !== undefined) {
     getElement("zoom-value").textContent = Math.round(board.viewport.zoom * 100) + "%";
     const host = getElement("canvas-host");
@@ -244,14 +254,30 @@ function refreshViewport(): void {
     scale.style.width = step * COORDINATE_UNIT * board.viewport.zoom + "px";
     scale.dataset.step = String(step);
     refreshTextToolbar();
+    if (save) {
+      board.settings.viewport = Object.assign({}, board.viewport);
+      scheduleSave();
+    }
   }
 }
 
 /** 替换作品时保留历史，使新建和切换模板也能撤销 */
 function replaceDocument(document: BoardDocument): void {
-  board.setDocument(document);
-  board.fit();
+  showDocument(document);
   commit();
+}
+
+/** 打开作品时先恢复面板，再用画布的最终尺寸恢复视角 */
+function showDocument(document: BoardDocument): void {
+  closePagePicker();
+  const savedInspector = document.settings && document.settings.inspectorOpen;
+  let inspectorOpen = !window.matchMedia("(max-width: 45rem)").matches;
+  if (savedInspector !== undefined) {
+    inspectorOpen = savedInspector;
+  }
+  setSidebar(inspectorOpen);
+  board.setDocument(document);
+  board.restoreView();
 }
 
 /** 更新工具按钮与当前工具，让选中状态同时可见且可被读屏识别 */
@@ -263,11 +289,12 @@ function chooseTool(tool: string): void {
   board.setSymmetryReferenceSelection(false);
   refreshSymmetryButton();
   if (tool === "polygon") {
+    getInput("polygon-sides").value = String(board.settings.polygonSides);
     getDialog("polygon-dialog").showModal();
     return;
   }
   if (tool === "function" || tool === "fit" || tool === "coordinate-point") {
-    if (!board.readOnly) {
+    if (!board.settings.readOnly) {
       openMathDialog(tool);
     }
     return;
@@ -365,7 +392,7 @@ function completeSymmetrySelection(): void {
 
 /** 只读取要编辑的文字，确认保存后才创建独立标签 */
 function editText(id: string): void {
-  if (board.readOnly) {
+  if (board.settings.readOnly) {
     return;
   }
   const shape = findShape(board.document, id);
@@ -414,7 +441,7 @@ function handleTextSubmit(event: SubmitEvent): void {
   const input = getElement("text-value");
   const dialog = getDialog("text-dialog");
   if (
-    board.readOnly ||
+    board.settings.readOnly ||
     shape === undefined ||
     shape.locked ||
     !(input instanceof HTMLTextAreaElement)
@@ -461,7 +488,7 @@ async function handleFileChange(): Promise<void> {
   }
   try {
     const document = await openProject(input.files[0]);
-    if (board.readOnly || !saveBeforeLeaving()) {
+    if (board.settings.readOnly || !saveBeforeLeaving()) {
       return;
     }
     if (localProjectFiles.has(archives.active)) {
@@ -491,7 +518,7 @@ async function openLocalProject(): Promise<void> {
     }
     const file = await handle.getFile();
     const project = await openProject(file);
-    if (board.readOnly || !saveBeforeLeaving()) {
+    if (board.settings.readOnly || !saveBeforeLeaving()) {
       return;
     }
     let existingId = "";
@@ -527,16 +554,15 @@ async function findOpenFileId(handle: FileSystemFileHandle): Promise<string> {
 /** 打开文件时另建或复用内容相同的存档，避免覆盖原先打开的作品 */
 function archiveOpenedProject(project: BoardDocument, existingId = ""): void {
   const fileIds = new Set(localProjectFiles.keys());
-  let saved = project;
   if (existingId === "") {
-    saved = archives.create(project, fileIds);
+    archives.create(project, fileIds);
   } else {
     archives.open(existingId);
-    archives.save(project, fileIds);
   }
-  board.setDocument(saved);
-  history.reset(saved);
-  board.fit();
+  // 即使图形与存档相同，也以刚打开的文件为准，恢复其中保存的视角
+  archives.save(project, fileIds);
+  showDocument(project);
+  history.reset(project);
   refreshPanels();
 }
 
@@ -548,6 +574,7 @@ async function saveLocalProjectFile(): Promise<void> {
   writingProject = true;
   const active = archives.active;
   const project = board.document;
+  board.settings.viewport = Object.assign({}, board.viewport);
   try {
     const handle = await writeProjectFile(project, localProjectFiles.get(active));
     if (handle !== undefined) {
@@ -581,7 +608,7 @@ async function handleClick(event: MouseEvent): Promise<void> {
     return;
   }
   const textToggle = event.target.closest("[data-text-toggle]");
-  if (textToggle instanceof HTMLButtonElement && !board.readOnly) {
+  if (textToggle instanceof HTMLButtonElement && !board.settings.readOnly) {
     const selected = board.getSelectedShapes();
     if (selected.length === 1) {
       const property = textToggle.dataset.textToggle;
@@ -623,7 +650,7 @@ async function handleClick(event: MouseEvent): Promise<void> {
   }
   const lock = event.target.closest("[data-object-lock]");
   if (lock !== null) {
-    if (board.readOnly) {
+    if (board.settings.readOnly) {
       return;
     }
     const shape = findShape(board.document, lock.getAttribute("data-object-lock") || "");
@@ -641,7 +668,7 @@ async function handleClick(event: MouseEvent): Promise<void> {
   }
   const visibility = event.target.closest("[data-visibility]");
   if (visibility !== null) {
-    if (board.readOnly) {
+    if (board.settings.readOnly) {
       return;
     }
     const shape = findShape(board.document, visibility.getAttribute("data-visibility") || "");
@@ -659,7 +686,7 @@ async function handleClick(event: MouseEvent): Promise<void> {
   }
   const insertIcon = event.target.closest("[data-insert-icon]");
   if (insertIcon instanceof HTMLButtonElement) {
-    if (board.readOnly) {
+    if (board.settings.readOnly) {
       return;
     }
     try {
@@ -669,7 +696,7 @@ async function handleClick(event: MouseEvent): Promise<void> {
         board.document,
         insertIcon.dataset.insertIcon || "",
         center,
-        board.stroke
+        board.settings.stroke
       );
       closeComponentPicker(true);
       board.selectedIds = [];
@@ -686,7 +713,7 @@ async function handleClick(event: MouseEvent): Promise<void> {
   }
   const insertSymbol = event.target.closest("[data-insert-symbol]");
   if (insertSymbol instanceof HTMLButtonElement) {
-    if (board.readOnly) {
+    if (board.settings.readOnly) {
       return;
     }
     try {
@@ -712,7 +739,7 @@ async function handleClick(event: MouseEvent): Promise<void> {
   }
   const deleteSymbol = event.target.closest("[data-delete-symbol]");
   if (deleteSymbol instanceof HTMLButtonElement) {
-    if (board.readOnly) {
+    if (board.settings.readOnly) {
       return;
     }
     if (removeSymbol(board.document, deleteSymbol.dataset.deleteSymbol || "")) {
@@ -724,10 +751,11 @@ async function handleClick(event: MouseEvent): Promise<void> {
   }
   const pageButton = event.target.closest("[data-page-id]");
   if (pageButton instanceof HTMLButtonElement) {
+    closePagePicker(true);
     if (switchBoardPage(board.document, pageButton.dataset.pageId || "")) {
       board.setDocument(board.document);
-      board.fit();
-      if (!board.readOnly) {
+      board.fit(true);
+      if (!board.settings.readOnly) {
         commit();
       } else {
         refreshPanels();
@@ -738,12 +766,13 @@ async function handleClick(event: MouseEvent): Promise<void> {
   }
   const deletePageButton = event.target.closest("[data-delete-page]");
   if (deletePageButton instanceof HTMLButtonElement) {
-    if (board.readOnly) {
+    if (board.settings.readOnly) {
       return;
     }
     if (deleteBoardPage(board.document, deletePageButton.dataset.deletePage || "")) {
+      closePagePicker(true);
       board.setDocument(board.document);
-      board.fit();
+      board.fit(true);
       commit();
       notify("已删除画板页面");
     }
@@ -762,7 +791,7 @@ async function handleClick(event: MouseEvent): Promise<void> {
 
 /** 执行文件与视图命令，作品对象操作交给单独函数 */
 async function executeAction(action: string): Promise<void> {
-  if (board.readOnly && !isViewAction(action)) {
+  if (board.settings.readOnly && !isViewAction(action)) {
     notify("当前为只读模式");
     return;
   }
@@ -770,9 +799,8 @@ async function executeAction(action: string): Promise<void> {
     if (!saveBeforeLeaving()) {
       return;
     }
-    board.setDocument(archives.create(createDocument(), new Set(localProjectFiles.keys())));
+    showDocument(archives.create(createDocument(), new Set(localProjectFiles.keys())));
     history.reset(board.document);
-    board.fit();
     commit();
     notify("已打开空白画板", "success");
   } else if (action === "open") {
@@ -795,21 +823,20 @@ async function executeAction(action: string): Promise<void> {
     dialog.close();
     localProjectFiles.delete(deleteArchiveId);
     if (next !== null) {
-      board.setDocument(next);
+      showDocument(next);
       history.reset(next);
-      board.fit();
       scheduleSave();
     }
     refreshPanels();
     notify("已删除存档", "success");
   } else if (action === "readonly") {
-    if (!board.readOnly && !saveBeforeLeaving()) {
+    if (!board.settings.readOnly && !saveBeforeLeaving()) {
       return;
     }
-    board.setReadOnly(!board.readOnly);
-    getElement("readonly-button").setAttribute("aria-pressed", String(board.readOnly));
+    board.setReadOnly(!board.settings.readOnly);
+    scheduleSave();
     refreshPanels();
-    if (board.readOnly) {
+    if (board.settings.readOnly) {
       notify("已进入只读模式");
     } else {
       notify("已恢复编辑");
@@ -831,7 +858,9 @@ async function executeAction(action: string): Promise<void> {
       snapshot = history.undo();
     }
     if (snapshot !== null) {
-      board.setDocument(parseDocument(snapshot));
+      const document = parseDocument(snapshot);
+      document.settings = board.settings;
+      board.setDocument(document);
       scheduleSave();
       refreshPanels();
       hideMessage();
@@ -843,24 +872,29 @@ async function executeAction(action: string): Promise<void> {
   } else if (action === "reset-zoom") {
     board.zoomTo(1);
   } else if (action === "fit") {
-    board.fit();
+    board.fit(true);
   } else if (action === "axes") {
-    board.showAxes = !board.showAxes;
-    getElement("axes-button").setAttribute("aria-pressed", String(board.showAxes));
+    board.settings.showAxes = !board.settings.showAxes;
+    getElement("axes-button").setAttribute("aria-pressed", String(board.settings.showAxes));
     board.render();
+    scheduleSave();
   } else if (action === "grid" || action === "snap") {
     if (action === "grid") {
-      board.showGrid = !board.showGrid;
-      getElement("grid-button").setAttribute("aria-pressed", String(board.showGrid));
+      board.settings.showGrid = !board.settings.showGrid;
+      getElement("grid-button").setAttribute("aria-pressed", String(board.settings.showGrid));
     } else {
-      board.snap = !board.snap;
-      getElement("snap-button").setAttribute("aria-pressed", String(board.snap));
+      board.settings.snap = !board.settings.snap;
+      getElement("snap-button").setAttribute("aria-pressed", String(board.settings.snap));
     }
     board.render();
+    scheduleSave();
   } else if (action === "toggle-inspector") {
     const workspace = document.querySelector(".workspace");
     if (workspace !== null) {
-      setSidebar(workspace.classList.contains("inspector-hidden"));
+      const open = workspace.classList.contains("inspector-hidden");
+      setSidebar(open);
+      board.settings.inspectorOpen = open;
+      scheduleSave();
     }
   } else if (action === "tab-description") {
     getElement("properties-panel").hidden = true;
@@ -883,8 +917,9 @@ async function executeAction(action: string): Promise<void> {
     getDialog("array-dialog").close();
   } else if (action === "page-add" || action === "page-duplicate") {
     addBoardPage(board.document, action === "page-duplicate");
+    closePagePicker(true);
     board.setDocument(board.document);
-    board.fit();
+    board.fit(true);
     commit();
     notify("已添加页面", "success");
   } else if (action === "tab-objects" || action === "tab-properties") {
@@ -1069,7 +1104,7 @@ function executeObjectAction(action: string): void {
       if (canvas instanceof HTMLElement) {
         canvas.focus();
       }
-      notify("多选图形，最后选轴线或中心点，再按 Enter");
+      notify("选好图形后，点击轴线或中心点");
       return;
     }
     board.selectedIds = createSymmetryCopies(board.document, selected);
@@ -1241,7 +1276,7 @@ function constructFromSelection(action: string, selected: Shape[]): void {
 
 /** 修改单个属性，先验证控件范围，再写入模型 */
 function updateProperty(control: HTMLInputElement | HTMLSelectElement): void {
-  if (board.readOnly) {
+  if (board.settings.readOnly) {
     return;
   }
   try {
@@ -1280,7 +1315,7 @@ function handleChange(event: Event): void {
   if (
     control instanceof HTMLTextAreaElement &&
     control.id === "description-editor" &&
-    !board.readOnly
+    !board.settings.readOnly
   ) {
     board.document.description = control.value;
     commit();
@@ -1289,7 +1324,7 @@ function handleChange(event: Event): void {
   if (!(control instanceof HTMLInputElement) && !(control instanceof HTMLSelectElement)) {
     return;
   }
-  if (board.readOnly) {
+  if (board.settings.readOnly) {
     return;
   }
   if (control.dataset.textProperty !== undefined) {
@@ -1301,8 +1336,9 @@ function handleChange(event: Event): void {
     board.document.name = control.value;
     commit();
   } else if (control.id === "tool-stroke") {
-    board.stroke = control.value;
+    board.settings.stroke = control.value;
     board.render();
+    scheduleSave();
   } else if (control.dataset.property !== undefined) {
     updateProperty(control);
   }
@@ -1376,7 +1412,7 @@ async function handleKeyDown(event: KeyboardEvent): Promise<void> {
       return;
     }
     action = "construct-reflect";
-  } else if (key === "enter" && board.tool === "pen" && !board.readOnly) {
+  } else if (key === "enter" && board.tool === "pen" && !board.settings.readOnly) {
     if (board.finishActivePen()) {
       event.preventDefault();
     }
@@ -1397,7 +1433,7 @@ async function handleKeyDown(event: KeyboardEvent): Promise<void> {
     hideMessage();
     return;
   } else if (key.startsWith("arrow")) {
-    if (board.readOnly) {
+    if (board.settings.readOnly) {
       return;
     }
     event.preventDefault();
@@ -1499,18 +1535,20 @@ function confirmLeave(event: BeforeUnloadEvent): void {
 
 /** 页面确认离开后再尝试保存已经提交的修改 */
 function handlePageHide(): void {
-  if (needsSave && !board.readOnly) {
+  if (needsSave) {
     saveLocal();
   }
 }
 
 mountInterface();
 mountMathView();
-if (window.matchMedia("(max-width: 45rem)").matches) {
-  setSidebar(false);
-}
 archives = new Archives();
 const initial = loadInitialDocument();
+if (initial.settings !== undefined && initial.settings.inspectorOpen !== undefined) {
+  setSidebar(initial.settings.inspectorOpen);
+} else if (window.matchMedia("(max-width: 45rem)").matches) {
+  setSidebar(false);
+}
 if (archives.find(archives.active) === undefined) {
   archives.create(initial);
 }
@@ -1556,7 +1594,7 @@ void addMicroprogramArchive();
 /** 将画布上选中的图形保存为一个命名组件 */
 function handleSymbolSave(event: SubmitEvent): void {
   event.preventDefault();
-  if (board.readOnly) {
+  if (board.settings.readOnly) {
     return;
   }
   const input = getInput("symbol-name");
@@ -1583,7 +1621,7 @@ async function handleSymbolImport(): Promise<void> {
   const input = getInput("symbol-file");
   const file = input.files && input.files[0];
   input.value = "";
-  if (!file || board.readOnly) {
+  if (!file || board.settings.readOnly) {
     return;
   }
   const current = board.document;
@@ -1592,7 +1630,7 @@ async function handleSymbolImport(): Promise<void> {
       throw new Error("请选择 SVG 文件");
     }
     const imported = await openProject(file);
-    if (board.readOnly || board.document !== current) {
+    if (board.settings.readOnly || board.document !== current) {
       return;
     }
     const shapes: Shape[] = [];
@@ -1628,7 +1666,7 @@ async function addMicroprogramArchive(): Promise<void> {
 
 /** 从系统剪贴板读取 SVG 代码并直接粘贴为可编辑画布图元 */
 async function handleSvgPaste(event: ClipboardEvent): Promise<void> {
-  if (board.readOnly) {
+  if (board.settings.readOnly) {
     return;
   }
   const target = event.target;
@@ -1681,6 +1719,7 @@ function isViewAction(action: string): boolean {
   }
   return [
     "readonly",
+    "save",
     "copy",
     "copy-svg",
     "copy-svg-selection",
@@ -1709,10 +1748,10 @@ function isViewAction(action: string): boolean {
 
 /** 按当前作品状态禁用修改入口，快捷键另由命令入口统一校验 */
 function applyReadOnlyControls(): void {
-  const readonly = board.readOnly;
+  const readonly = board.settings.readOnly;
   getInput("document-name").disabled = readonly;
   for (const button of document.querySelectorAll(
-    "[data-visibility], [data-object-lock], #component-picker-button, [data-insert-icon], [data-insert-symbol], [data-delete-symbol], [data-delete-page]"
+    "[data-visibility], [data-object-lock], #component-picker-button, [data-insert-icon], [data-insert-symbol], [data-delete-symbol]"
   )) {
     if (button instanceof HTMLButtonElement) {
       button.disabled = readonly;
@@ -1740,7 +1779,7 @@ function applyReadOnlyControls(): void {
       continue;
     }
     const action = button.dataset.action;
-    if (action !== undefined && action !== "undo" && action !== "redo") {
+    if (action !== undefined && !["undo", "redo", "page-add", "page-duplicate"].includes(action)) {
       button.disabled = readonly && !isViewAction(action);
     }
     if (button.dataset.tool !== undefined) {
@@ -1758,11 +1797,10 @@ function renderArchives(): void {
 /** 切换存档后重置撤销记录，避免修改跨存档混在一起 */
 function openArchive(id: string): void {
   const document = archives.open(id);
-  board.setDocument(document);
+  showDocument(document);
   history.reset(document);
-  board.fit();
   refreshPanels();
-  if (!board.readOnly) {
+  if (!board.settings.readOnly) {
     scheduleSave();
   }
 }
@@ -1786,7 +1824,7 @@ function switchArchive(id: string): void {
 
 /** 删除前展示存档名称，只有明确确认后才移除本地数据 */
 function requestDeleteArchive(id: string): void {
-  if (board.readOnly) {
+  if (board.settings.readOnly) {
     return;
   }
   if (archives.find(id) === undefined) {
@@ -1813,7 +1851,7 @@ function refreshTextToolbar(): void {
   if (shapes.length === 1) {
     selected = shapes[0];
   }
-  updateTextToolbar(selected, board.getSelectionBounds(), board.readOnly);
+  updateTextToolbar(selected, board.getSelectionBounds(), board.settings.readOnly);
 }
 
 /** 面板标签使用统一选中状态 */
@@ -1839,7 +1877,7 @@ function handleArrayModeChange(): void {
 /** 读取阵列参数并生成网格或环形阵列副本 */
 function handleArraySubmit(event: SubmitEvent): void {
   event.preventDefault();
-  if (board.readOnly) {
+  if (board.settings.readOnly) {
     return;
   }
   const modeSelect = getElement("array-mode");
@@ -1876,10 +1914,11 @@ function handleArraySubmit(event: SubmitEvent): void {
 function handlePolygonSubmit(event: SubmitEvent): void {
   event.preventDefault();
   const input = getInput("polygon-sides");
-  if (!input.reportValidity() || board.readOnly) {
+  if (!input.reportValidity() || board.settings.readOnly) {
     return;
   }
-  board.polygonSides = Number(input.value);
+  board.settings.polygonSides = Number(input.value);
+  scheduleSave();
   board.setTool("polygon");
   getDialog("polygon-dialog").close();
 }

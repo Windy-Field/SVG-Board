@@ -1,4 +1,4 @@
-import type { BoardDocument, Bounds, Point, Shape, ShapeKind } from "./types";
+import type { BoardDocument, BoardSettings, Bounds, Point, Shape, ShapeKind } from "./types";
 
 // 新建画板的默认宽度，单位为画布坐标
 export const BOARD_WIDTH = 1200;
@@ -82,6 +82,9 @@ export const MAX_PAGES = 20;
 export const MAX_SYMBOLS = 100;
 // 网格与环形阵列允许设置的最大行数、列数或份数
 export const MAX_ARRAY_COUNT = 20;
+// 缩放范围使用倍率，0.15 表示 15%，4 表示 400%
+export const MIN_ZOOM = 0.15;
+export const MAX_ZOOM = 4;
 // 新作品的说明初始模板
 const DESCRIPTION_TEMPLATE = "# 项目介绍\n\n## 用途\n\n\n## 图示说明\n\n\n## 备注\n\n";
 // 图形名称用于属性标题与新对象命名
@@ -101,6 +104,19 @@ export const SHAPE_LABELS: Record<ShapeKind, string> = {
   path: "SVG 路径",
   "svg-image": "SVG 图像"
 };
+
+/** 返回独立的默认设置，供空白画板和旧文件使用 */
+export function createBoardSettings(): BoardSettings {
+  return {
+    snap: true,
+    showGrid: true,
+    showAxes: true,
+    readOnly: false,
+    stroke: DEFAULT_STROKE,
+    fill: DEFAULT_FILL,
+    polygonSides: DEFAULT_POLYGON_SIDES
+  };
+}
 
 /** 新建空白作品，返回可保存为项目文件的完整结构 */
 export function createDocument(): BoardDocument {
@@ -249,7 +265,10 @@ export class History {
 
   /** 写入当前作品，丢弃撤销后产生的旧分支，返回是否新增记录 */
   push(document: BoardDocument): boolean {
-    const snapshot = JSON.stringify(document);
+    // 视角和工具设置不参与图形编辑的撤销与回放
+    const artwork = Object.assign({}, document);
+    delete artwork.settings;
+    const snapshot = JSON.stringify(artwork);
     if (this.snapshots[this.index] === snapshot) {
       return false;
     }

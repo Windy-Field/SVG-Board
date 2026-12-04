@@ -194,7 +194,20 @@ export interface SvgImage {
   height: number;
 }
 
-/** 项目文件只保存作品内容，选择状态和撤销记录不写入文件 */
+/** 随作品保存的编辑设置，未设置的视角由画板自动适应 */
+export interface BoardSettings {
+  snap: boolean;
+  showGrid: boolean;
+  showAxes: boolean;
+  readOnly: boolean;
+  stroke: string;
+  fill: string;
+  polygonSides: number;
+  viewport?: Viewport;
+  inspectorOpen?: boolean;
+}
+
+/** 项目文件保存作品和编辑设置，不保存选区或撤销记录 */
 export interface BoardDocument {
   format: "svg-board";
   version: 1;
@@ -204,6 +217,7 @@ export interface BoardDocument {
   shapes: Shape[];
   description: string;
   background: string;
+  settings?: BoardSettings;
   contentBounds?: Bounds;
   symbols?: BoardSymbol[];
   pages?: BoardPage[];

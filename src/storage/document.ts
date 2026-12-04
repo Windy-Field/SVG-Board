@@ -2,6 +2,8 @@ import {
   MAX_PATH_LENGTH,
   MAX_SHAPES,
   MAX_COORDINATE,
+  MIN_ZOOM,
+  MAX_ZOOM,
   MIN_BOARD_SIZE,
   MAX_BOARD_SIZE
 } from "../core/model";
@@ -9,6 +11,7 @@ import type {
   ArrowHeadKind,
   BoardDocument,
   BoardPage,
+  BoardSettings,
   BoardSymbol,
   FunctionDefinition,
   GradientFill,
@@ -41,9 +44,10 @@ import {
   MAX_ANIMATION_DURATION,
   MAX_PATH_NODES,
   MAX_PAGES,
+  MAX_REGULAR_SIDES,
   MAX_SYMBOLS
 } from "../core/model";
-import { createDocument, DEFAULT_BACKGROUND } from "../core/model";
+import { createBoardSettings, createDocument, DEFAULT_BACKGROUND } from "../core/model";
 import { convertPointLabels } from "../objects/point-labels";
 import {
   MIN_FONT_SIZE,
@@ -70,6 +74,8 @@ import {
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;
 // 浏览器自动恢复作品的存储键
 export const STORAGE_KEY = "svg-board-document-v1";
+// 视角偏移使用屏幕像素，最大值取可精确表示的整数范围
+const MAX_VIEW_OFFSET = Number.MAX_SAFE_INTEGER;
 
 /** 读取有长度上限的字符串，不符合条件时拒绝整个文件 */
 function readString(value: unknown, limit: number): string {
@@ -752,6 +758,9 @@ export function parseDocument(text: string): BoardDocument {
   if (value.description !== undefined) {
     document.description = readString(value.description, MAX_DESCRIPTION_LENGTH);
   }
+  if (value.settings !== undefined) {
+    document.settings = readBoardSettings(value.settings);
+  }
   if (isRecord(value.contentBounds)) {
     document.contentBounds = {
       x: readNumber(value.contentBounds.x, -MAX_COORDINATE, MAX_COORDINATE),
@@ -771,6 +780,52 @@ export function parseDocument(text: string): BoardDocument {
   }
   convertPointLabels(document);
   return document;
+}
+
+/** 校验保存的开关、绘图默认值和视角，缺失字段沿用新建画板的默认值 */
+function readBoardSettings(value: unknown): BoardSettings {
+  if (!isRecord(value)) {
+    throw new Error("画板设置格式不正确");
+  }
+  const settings = createBoardSettings();
+  const switches: ("snap" | "showGrid" | "showAxes" | "readOnly" | "inspectorOpen")[] = [
+    "snap",
+    "showGrid",
+    "showAxes",
+    "readOnly",
+    "inspectorOpen"
+  ];
+  for (const name of switches) {
+    if (value[name] !== undefined) {
+      settings[name] = readBoolean(value[name]);
+    }
+  }
+  if (value.stroke !== undefined) {
+    settings.stroke = readColor(value.stroke);
+    if (settings.stroke === "none") {
+      throw new Error("绘图描边颜色格式不正确");
+    }
+  }
+  if (value.fill !== undefined) {
+    settings.fill = readColor(value.fill);
+  }
+  if (value.polygonSides !== undefined) {
+    settings.polygonSides = readNumber(value.polygonSides, MIN_POLYGON_SIDES, MAX_REGULAR_SIDES);
+    if (!Number.isInteger(settings.polygonSides)) {
+      throw new Error("多边形边数必须是整数");
+    }
+  }
+  if (value.viewport !== undefined) {
+    if (!isRecord(value.viewport)) {
+      throw new Error("视角格式不正确");
+    }
+    settings.viewport = {
+      x: readNumber(value.viewport.x, -MAX_VIEW_OFFSET, MAX_VIEW_OFFSET),
+      y: readNumber(value.viewport.y, -MAX_VIEW_OFFSET, MAX_VIEW_OFFSET),
+      zoom: readNumber(value.viewport.zoom, MIN_ZOOM, MAX_ZOOM)
+    };
+  }
+  return settings;
 }
 
 /** 校验并读取自定义组件列表 */

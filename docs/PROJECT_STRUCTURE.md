@@ -149,9 +149,10 @@ SVG-Board/
 | :--------------------------------------------------- | :------------------------------------------------------------------ |
 | [ui.ts](../src/ui/ui.ts)                             | 挂载编辑器主框架、绘图工具栏与状态栏时钟                            |
 | [component-picker.ts](../src/ui/component-picker.ts) | 管理左侧组件库的折叠分类、浮层和自定义组件列表                      |
+| [page-picker.ts](../src/ui/page-picker.ts)           | 更新画布右下角的页码和分页菜单                                      |
 | [tool-definitions.ts](../src/ui/tool-definitions.ts) | 集中定义分组工具的模式名称、图标及所属分组                          |
 | [tool-groups.ts](../src/ui/tool-groups.ts)           | 处理工具按钮的长按展开、模式切换与弹出菜单收起                      |
-| [inspector.ts](../src/ui/inspector.ts)               | 随选区生成属性、多页与 SVG 源码编辑栏，校验后更新模型               |
+| [inspector.ts](../src/ui/inspector.ts)               | 显示画板或选区属性与 SVG 源码，校验后更新作品                       |
 | [object-manager.ts](../src/ui/object-manager.ts)     | 渲染「对象管理」列表，提供单体选中、图层调整、锁定与隐藏切换        |
 | [text-toolbar.ts](../src/ui/text-toolbar.ts)         | 在文字选区上方显示浮动文字工具栏，管理字体、字号和对齐方式          |
 | [fonts.ts](../src/ui/fonts.ts)                       | 维护可用的中英文字体列表，供属性栏和浮动文字栏共用                  |

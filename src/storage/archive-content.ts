@@ -1,3 +1,4 @@
+import { createBoardSettings } from "../core/model";
 import type { BoardDocument, Shape } from "../core/types";
 
 /** 统一作品中一组对象的编号与依赖引用，供主画板和分页内容共用 */
@@ -28,6 +29,10 @@ function normalizeShapes(shapes: Shape[]): void {
 /** 比较作品内容时将随机编号转换为顺序编号，重复导入同一作品只保留一份 */
 export function archiveContent(document: BoardDocument): string {
   const copy = structuredClone(document);
+  const settings = copy.settings || createBoardSettings();
+  // 视角和侧栏开合不改变作品内容，不能因此新增重复空白存档
+  delete settings.viewport;
+  delete settings.inspectorOpen;
   normalizeShapes(copy.shapes);
   if (copy.pages !== undefined) {
     for (let index = 0; index < copy.pages.length; index = index + 1) {
@@ -39,19 +44,17 @@ export function archiveContent(document: BoardDocument): string {
       normalizeShapes(page.shapes);
     }
   }
-  // 裁剪范围随保存更新，去重比较名称、说明、画布颜色和可编辑对象
-  let emptySize = "";
-  if (copy.shapes.length === 0) {
-    emptySize = copy.width + "x" + copy.height;
-  }
+  // 裁剪范围自动计算，画板尺寸则是用户设置的一部分
   return JSON.stringify({
     name: copy.name.trim(),
     description: copy.description,
     background: copy.background,
+    width: copy.width,
+    height: copy.height,
+    settings: settings,
     shapes: copy.shapes,
     symbols: copy.symbols,
     pages: copy.pages,
-    activePageId: copy.activePageId,
-    emptySize: emptySize
+    activePageId: copy.activePageId
   });
 }

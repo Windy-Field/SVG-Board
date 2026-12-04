@@ -80,14 +80,16 @@ select {
 }
 
 .archive-options,
-.font-menu {
+.font-menu,
+.page-picker {
   --menu-offset: 0 -4px;
 }
 
 .tool-menu,
 .component-picker,
 .archive-options,
-.font-menu {
+.font-menu,
+.page-picker {
   transition:
     opacity var(--motion-menu) var(--ease-out),
     translate var(--motion-menu) var(--ease-out),
@@ -98,7 +100,8 @@ select {
 .tool-menu:not(:popover-open),
 .component-picker:not(:popover-open),
 .archive-options:not(:popover-open),
-.font-menu:not(:popover-open) {
+.font-menu:not(:popover-open),
+.page-picker:not(:popover-open) {
   opacity: 0;
   translate: var(--menu-offset);
   pointer-events: none;
@@ -159,7 +162,8 @@ dialog:not([open])::backdrop {
   .tool-menu:popover-open,
   .component-picker:popover-open,
   .archive-options:popover-open,
-  .font-menu:popover-open {
+  .font-menu:popover-open,
+  .page-picker:popover-open {
     opacity: 0;
     translate: var(--menu-offset);
   }
@@ -189,7 +193,8 @@ dialog:not([open])::backdrop {
   .tool-menu,
   .component-picker,
   .archive-options,
-  .font-menu {
+  .font-menu,
+  .page-picker {
     --menu-offset: 0 0;
   }
 

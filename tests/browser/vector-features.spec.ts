@@ -183,13 +183,51 @@ async function checkRichSvgImportAndAnimation(page: Page): Promise<void> {
 /** 验证多页画板与路径文字 */
 async function checkProductivityAndPathText(page: Page): Promise<void> {
   await openBoard(page, createDocument());
+  const pages = page.locator("#page-picker-button");
+  await expect(pages).toHaveText("第 1 / 1 页");
+  await expect(page.locator("#inspector [data-action='page-add']")).toHaveCount(0);
+  await pages.click();
   await page.getByRole("button", { name: "新建页面", exact: true }).click();
-  let board = await saved(page);
+  await expect(pages).toHaveText("第 2 / 2 页");
+  const board = await saved(page);
   expect(board.pages).toBeDefined();
   if (board.pages !== undefined) {
     expect(board.pages.length).toBe(2);
   }
   expect(board.shapes.length).toBe(0);
+
+  await pages.click();
+  await page.getByRole("button", { name: "复制当前页", exact: true }).click();
+  await expect(pages).toHaveText("第 3 / 3 页");
+  await pages.click();
+  await page.getByRole("button", { name: "第 1 页", exact: true }).click();
+  await expect(pages).toHaveText("第 1 / 3 页");
+  await pages.click();
+  await page.getByRole("button", { name: "删除「第 3 页」", exact: true }).click();
+  await expect(pages).toHaveText("第 1 / 2 页");
+  await pages.click();
+  await page.getByRole("button", { name: "第 2 页", exact: true }).click();
+  await expect(pages).toHaveText("第 2 / 2 页");
+  await saved(page);
+  await page.reload();
+  await expect(pages).toHaveText("第 2 / 2 页");
+  await expect(page.locator("#snap-button")).toHaveAttribute("aria-pressed", "false");
+  await page.setViewportSize({ width: 390, height: 660 });
+  await pages.focus();
+  await page.keyboard.press("Space");
+  const menu = page.locator("#page-picker");
+  await expect(menu).toBeVisible();
+  await expect(menu.locator('[aria-current="page"]')).toHaveText("第 2 页");
+  const bounds = await menu.boundingBox();
+  if (bounds === null) {
+    throw new Error("分页菜单未显示");
+  }
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  await page.getByRole("button", { name: "第 1 页", exact: true }).focus();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   await expect(page.getByRole("heading", { name: "参考线与对称" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "显示网格" })).toBeVisible();

@@ -151,6 +151,16 @@ export class Archives {
         unique.push(item);
         keys.set(key, item.id);
       } else if (active === item.id) {
+        // 保留当前作品刚保存的视角和侧栏状态，不用重复存档的旧设置覆盖
+        for (let index = 0; index < unique.length; index = index + 1) {
+          const kept = unique[index];
+          if (kept.id === existing) {
+            const document = Object.assign({}, kept.document);
+            document.settings = item.document.settings;
+            unique[index] = { id: kept.id, document: document };
+            break;
+          }
+        }
         active = existing;
       }
     }
