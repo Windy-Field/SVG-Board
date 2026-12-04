@@ -266,6 +266,10 @@ export class CanvasFeedback {
 
   /** 将对象四角转换为屏幕位置，缩放画布时保持轮廓线宽不变 */
   private draw(event: { ctx: CanvasRenderingContext2D }): void {
+    // Fabric 仅刷新交互层时也会发出事件，锁标记只和图形画在同一层
+    if (event.ctx !== this.canvas.getContext()) {
+      return;
+    }
     this.drawLocks(event.ctx);
     this.drawPolygon(event.ctx);
     this.drawPen(event.ctx);

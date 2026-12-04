@@ -37,7 +37,7 @@ async function open(page: Page, document: BoardDocument = createDocument()): Pro
     localStorage.setItem("svg-board-document-v1", text);
   }
   await page.addInitScript(seed, JSON.stringify(document));
-  await page.goto("http://127.0.0.1:5173/");
+  await page.goto("http://127.0.0.1:5173/editor.html");
   await expect(page.locator(".upper-canvas")).toBeVisible();
 }
 
@@ -73,9 +73,13 @@ async function mode(page: Page, group: string, label: string): Promise<void> {
 }
 
 /** 立即读取锁标记所在区域，不等待截图或额外的动画帧 */
-function readLockPixels(position: Point): number {
+function readLockPixels(position: Point & { upper?: boolean }): number {
   const host = window.document.getElementById("canvas-host");
-  const canvas = window.document.querySelector(".lower-canvas");
+  let layer = ".lower-canvas";
+  if (position.upper) {
+    layer = ".upper-canvas";
+  }
+  const canvas = window.document.querySelector(layer);
   if (host === null || !(canvas instanceof HTMLCanvasElement)) {
     return 0;
   }
@@ -90,7 +94,12 @@ function readLockPixels(position: Point): number {
   const pixels = context.getImageData(left, top, 18 * ratio, 20 * ratio).data;
   let dark = 0;
   for (let index = 0; index < pixels.length; index = index + 4) {
-    if (pixels[index] < 140 && pixels[index + 1] < 150 && pixels[index + 2] < 170) {
+    if (
+      pixels[index + 3] > 0 &&
+      pixels[index] < 140 &&
+      pixels[index + 1] < 150 &&
+      pixels[index + 2] < 170
+    ) {
       dark = dark + 1;
     }
   }
@@ -378,7 +387,16 @@ async function checkLockPosition(page: Page): Promise<void> {
   line.locked = true;
   document.shapes.push(line);
   await open(page, document);
+  await expect(page.locator("#canvas-host")).toHaveAttribute("data-zoom", /.+/);
   const start = await screen(page, { x: 200, y: 200 });
+  // Shift 框选只重画交互层，不能在这一层留下旧位置的小锁
+  await page.keyboard.down("Shift");
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 24, start.y + 16, { steps: 3 });
+  expect(await page.evaluate(readLockPixels, { x: 550, y: 420, upper: true })).toBe(0);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   await page.waitForTimeout(550);
