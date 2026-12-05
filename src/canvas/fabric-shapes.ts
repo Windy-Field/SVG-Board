@@ -30,7 +30,7 @@ import { shapeToCenteredSvgPath } from "../geometry/path-layout";
 // 控制点大小，单位为屏幕像素
 export const HANDLE_SIZE = 10;
 // 选区与文字外侧的交互留白
-const OBJECT_PADDING = 4;
+export const OBJECT_PADDING = 4;
 // 选区边框和控制点描边颜色
 export const SELECTION_COLOR = "#2563eb";
 // 箭头两翼的最小长度

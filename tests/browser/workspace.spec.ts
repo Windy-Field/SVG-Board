@@ -2548,8 +2548,8 @@ async function checkMobileWorkspace(page: Page): Promise<void> {
   const toggle = page.locator("#inspector-button");
   await expect(panel).toBeHidden();
 
-  /** 查找几何点右侧五个屏幕像素处的红色填充 */
-  function hasPointFill(element: Element, target: Point): boolean {
+  /** 读取几何点右侧指定位置的像素，判断是否还在红色填充内 */
+  function hasPointFill(element: Element, sample: { center: Point; offset: number }): boolean {
     if (!(element instanceof HTMLCanvasElement)) {
       return false;
     }
@@ -2559,13 +2559,15 @@ async function checkMobileWorkspace(page: Page): Promise<void> {
     }
     const bounds = element.getBoundingClientRect();
     const scale = element.width / bounds.width;
-    const x = Math.round((target.x + 5 - bounds.x) * scale);
-    const y = Math.round((target.y - bounds.y) * scale);
+    const x = Math.round((sample.center.x + sample.offset - bounds.x) * scale);
+    const y = Math.round((sample.center.y - bounds.y) * scale);
     const pixel = context.getImageData(x, y, 1, 1).data;
     return pixel[0] > 180 && pixel[1] < 50 && pixel[2] < 50;
   }
-  expect(await page.locator(".lower-canvas").evaluate(hasPointFill, position)).toBe(true);
-  await page.touchscreen.tap(position.x + 5, position.y);
+  const surface = page.locator(".lower-canvas");
+  await expect.poll(hasPointFillNearCenter).toBe(true);
+  expect(await surface.evaluate(hasPointFill, { center: position, offset: 6 })).toBe(false);
+  await page.touchscreen.tap(position.x + 9, position.y);
   await expect(page.locator("#selection-count")).toHaveText("已选择 1");
   await expect(panel).toBeHidden();
 
@@ -2582,11 +2584,94 @@ async function checkMobileWorkspace(page: Page): Promise<void> {
   await expect(page.locator("#objects-panel")).toBeVisible();
   await toggle.tap();
   await expect(panel).toBeHidden();
+
+  /** 等待定位完成后，再读取小点的填充颜色 */
+  async function hasPointFillNearCenter(): Promise<boolean> {
+    return surface.evaluate(hasPointFill, { center: position, offset: 2 });
+  }
 }
 
 /** 使用触屏浏览器检查窄屏工作区 */
 async function testMobileWorkspace(): Promise<void> {
   await runBrowser(checkMobileWorkspace, true);
+}
+
+/** 在绘图模式下模拟两指开合，检查缩放中心和松手后的绘图 */
+async function checkMobilePinch(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 375, height: 780 });
+  await openBoard(page, createDocument());
+  const tool = page.getByRole("button", { name: "几何点", exact: true });
+  await tool.tap();
+  const canvas = page.locator("#canvas-host");
+  const bounds = await canvas.boundingBox();
+  if (bounds === null) {
+    throw new Error("画布未显示");
+  }
+  const zoom = Number(await canvas.getAttribute("data-zoom"));
+  const center = { x: Math.round(bounds.x + bounds.width / 2), y: Math.round(bounds.y + 230) };
+  const initialX = Number(await canvas.getAttribute("data-view-x"));
+  const initialY = Number(await canvas.getAttribute("data-view-y"));
+  const anchor = {
+    x: (center.x - bounds.x - initialX) / zoom,
+    y: (center.y - bounds.y - initialY) / zoom
+  };
+  const session = await page.context().newCDPSession(page);
+
+  /** 读取画布实际使用的缩放倍率 */
+  async function readZoom(): Promise<number> {
+    return Number(await canvas.getAttribute("data-zoom"));
+  }
+
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: center.x - 30, y: center.y, id: 1 }]
+  });
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [
+      { x: center.x - 30, y: center.y, id: 1 },
+      { x: center.x + 30, y: center.y, id: 2 }
+    ]
+  });
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [
+      { x: center.x - 60, y: center.y, id: 1 },
+      { x: center.x + 60, y: center.y, id: 2 }
+    ]
+  });
+  await expect.poll(readZoom).toBeCloseTo(zoom * 2, 4);
+  const current = await screen(page, anchor);
+  expect(current.x).toBeCloseTo(center.x, 4);
+  expect(current.y).toBeCloseTo(center.y, 4);
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [
+      { x: center.x - 35, y: center.y + 18, id: 1 },
+      { x: center.x + 35, y: center.y + 18, id: 2 }
+    ]
+  });
+  await expect.poll(readZoom).toBeCloseTo((zoom * 70) / 60, 4);
+  const shifted = await screen(page, anchor);
+  expect(shifted.x).toBeCloseTo(center.x, 4);
+  expect(shifted.y).toBeCloseTo(center.y + 18, 4);
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await session.detach();
+  await expect(page.locator("#object-count")).toHaveText("0 个对象");
+  await expect(tool).toHaveAttribute("aria-pressed", "true");
+  const restored = await saved(page);
+  const settings = restored.settings;
+  if (settings === undefined || settings.viewport === undefined) {
+    throw new Error("作品未保存缩放后的视角");
+  }
+  expect(settings.viewport.zoom).toBeCloseTo((zoom * 70) / 60, 4);
+  await page.touchscreen.tap(center.x, center.y);
+  await expect(page.locator("#object-count")).toHaveText("1 个对象");
+}
+
+/** 使用触屏浏览器验证双指缩放 */
+async function testMobilePinch(): Promise<void> {
+  await runBrowser(checkMobilePinch, true);
 }
 
 /** 验证连续操作替换提示并重新计时，淡出时仍保留文字 */
@@ -2760,6 +2845,7 @@ test("提示停留两秒，新提示重新计时并支持减少动态效果", te
 test("删除只提示数量，撤销与重做不弹窗", testDeleteToast);
 test("侧栏开合不闪白且切换标题不移位", testSidebarStability);
 test("手机底部面板保留画布和小点触控", testMobileWorkspace);
+test("手机双指缩放后可以继续绘图", testMobilePinch);
 test("保存失败保留当前画板与撤销记录", testSaveFailure);
 test("未保存重载时显示浏览器确认，保存后不再拦截", testLeaveWarning);
 test("多选求交去重并一次撤销批量垂线", testBatchConstruction);

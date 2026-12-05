@@ -5,6 +5,7 @@ import { compareLayers } from "../core/model";
 import {
   createFabricLabel,
   createFabricShape,
+  OBJECT_PADDING,
   updateFabricGeometry,
   usesArrowPath
 } from "./fabric-shapes";
@@ -165,6 +166,13 @@ interface DrawingGesture {
   startPointId?: string;
 }
 
+/** 记录双指的起始距离，以及手指中点下的画布坐标 */
+interface PinchStart {
+  distance: number;
+  zoom: number;
+  anchor: BoardPoint;
+}
+
 /** 保存构造选中的对象，形状直边用临时线段参与计算并保留原对象编号 */
 interface ConstructionPick {
   shape: Shape;
@@ -201,6 +209,9 @@ export class BoardCanvas {
   private rebuilding = false;
   private initialFit = false;
   private pointMinRadius = 0;
+  private touchPositions = new Map<number, BoardPoint>();
+  private pinching = false;
+  private pinchStart: PinchStart | null = null;
   private feedback: CanvasFeedback;
   private transforming = false;
   private modificationPending = false;
@@ -284,10 +295,9 @@ export class BoardCanvas {
     this.fabric.on("object:modifyPath", this.handleTransforming.bind(this));
     this.fabric.on("before:render", this.drawGrid.bind(this));
     this.fabric.upperCanvasEl.addEventListener("pointerleave", this.handlePointerLeave.bind(this));
-    this.fabric.upperCanvasEl.addEventListener(
-      "pointercancel",
-      this.handlePointerCancel.bind(this)
-    );
+    window.addEventListener("pointercancel", this.handleCancelledPointer.bind(this), {
+      capture: true
+    });
     window.addEventListener("keydown", this.handleSpaceDown.bind(this));
     window.addEventListener("keyup", this.handleSpaceUp.bind(this));
     window.addEventListener("blur", this.handleWindowBlur.bind(this));
@@ -339,7 +349,13 @@ export class BoardCanvas {
     if (shape.kind !== "point" || !(object instanceof Circle)) {
       return;
     }
-    const radius = this.pointScreenRadius(shape) / this.viewport.zoom;
+    const screenRadius = this.pointScreenRadius(shape);
+    const radius = screenRadius / this.viewport.zoom;
+    let padding = OBJECT_PADDING;
+    if (this.pointMinRadius > 0) {
+      padding = Math.max(padding, this.fabric.targetFindTolerance - screenRadius);
+    }
+    object.padding = padding;
     if (object.radius !== radius) {
       object.setRadius(radius);
       object.setCoords();
@@ -2206,6 +2222,9 @@ export class BoardCanvas {
 
   /** 完成绘制，连接两个节点的折线保留跟随关系 */
   private handlePointerUp(event: TPointerEventInfo<TPointerEvent>): void {
+    if (this.pinching) {
+      return;
+    }
     if (event.e instanceof MouseEvent && event.e.button !== 0) {
       return;
     }
@@ -2629,6 +2648,15 @@ export class BoardCanvas {
 
   /** 在库开始拖动前选中整个逻辑组，首次拖动就能一起移动 */
   private handleBeforePointerDown(event: PointerEvent): void {
+    if (event.pointerType === "touch") {
+      this.touchPositions.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (this.touchPositions.size >= 2) {
+        this.startPinch();
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+    }
     if (this.stopPointPlayback()) {
       this.callbacks.selected();
     }
@@ -2873,8 +2901,108 @@ export class BoardCanvas {
     this.holdPosition = null;
   }
 
+  /** 第二根手指落下时，撤回单指绘图或拖动，再记录缩放基准 */
+  private startPinch(): void {
+    if (!this.pinching) {
+      this.pinching = true;
+      // 如果第一根手指已平移画布，双指接手时从当前视角继续
+      if (this.gesture !== null && this.gesture.shape === null) {
+        this.gesture.view = { x: this.viewport.x, y: this.viewport.y };
+      }
+      this.cancelGesture();
+      this.fabric.endCurrentTransform();
+      this.fabric.cancelMarquee();
+      this.clearHover();
+      this.updateToolMode();
+    }
+    if (this.pinchStart === null) {
+      this.recordPinchStart();
+    }
+  }
+
+  /** 用最先落下的两个触点计算画布上的中点和指间距离 */
+  private readPinch(): { center: BoardPoint; distance: number } | null {
+    const touches = Array.from(this.touchPositions.values());
+    if (touches.length < 2) {
+      return null;
+    }
+    const first = touches[0];
+    const second = touches[1];
+    const bounds = this.host.getBoundingClientRect();
+    const center = {
+      x: (first.x + second.x) / 2 - bounds.left,
+      y: (first.y + second.y) / 2 - bounds.top
+    };
+    const distance = Math.hypot(second.x - first.x, second.y - first.y);
+    return { center: center, distance: distance };
+  }
+
+  /** 记下两指中点下的画布坐标，缩放时这处坐标继续跟随中点 */
+  private recordPinchStart(): void {
+    const pinch = this.readPinch();
+    if (pinch === null || pinch.distance < 1) {
+      return;
+    }
+    const zoom = this.viewport.zoom;
+    const anchor = {
+      x: (pinch.center.x - this.viewport.x) / zoom,
+      y: (pinch.center.y - this.viewport.y) / zoom
+    };
+    this.pinchStart = { distance: pinch.distance, zoom: zoom, anchor: anchor };
+  }
+
+  /** 更新触点位置，双指改变距离时缩放，两指同向移动时平移 */
+  private movePinch(event: PointerEvent): boolean {
+    if (!this.touchPositions.has(event.pointerId)) {
+      return false;
+    }
+    this.touchPositions.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (!this.pinching) {
+      return false;
+    }
+    const start = this.pinchStart;
+    const pinch = this.readPinch();
+    if (start === null) {
+      this.recordPinchStart();
+    } else if (pinch !== null) {
+      const scale = pinch.distance / start.distance;
+      const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, start.zoom * scale));
+      this.viewport.zoom = zoom;
+      this.viewport.x = pinch.center.x - start.anchor.x * zoom;
+      this.viewport.y = pinch.center.y - start.anchor.y * zoom;
+      this.applyViewport();
+    }
+    return true;
+  }
+
+  /** 松开手指后重新取基准，所有手指离开才恢复单指操作 */
+  private releaseTouch(event: PointerEvent): boolean {
+    if (!this.touchPositions.delete(event.pointerId) || !this.pinching) {
+      return false;
+    }
+    this.pinchStart = null;
+    this.recordPinchStart();
+    if (this.touchPositions.size === 0) {
+      // 让 Fabric 先收到松手事件并清理监听，再恢复当前工具
+      queueMicrotask(this.finishPinch.bind(this));
+    }
+    return true;
+  }
+
+  /** 保存缩放后的视角，恢复缩放前所用的工具 */
+  private finishPinch(): void {
+    this.pinching = false;
+    this.updateToolMode();
+    this.callbacks.viewChanged(true);
+  }
+
   /** 平移使用窗口级指针坐标，移出画布后仍能继续拖动 */
   private handleHoldMove(event: PointerEvent): void {
+    if (this.movePinch(event)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     if (this.holdPanning && this.gesture !== null) {
       const bounds = this.host.getBoundingClientRect();
       this.viewport.x = this.gesture.view.x + event.clientX - bounds.left - this.gesture.screen.x;
@@ -3115,6 +3243,9 @@ export class BoardCanvas {
 
   /** 结束右键框选，或在多选后单击成员将其移出选区 */
   private handleSelectionRelease(event: PointerEvent): void {
+    if (this.releaseTouch(event)) {
+      return;
+    }
     this.clearHold();
     if (this.holdPanning) {
       if (this.blankPanning && this.gesture !== null) {
@@ -3267,6 +3398,17 @@ export class BoardCanvas {
     this.clearHover();
   }
 
+  /** 系统收回触点时结束对应的手势，忽略画布以外的取消事件 */
+  private handleCancelledPointer(event: PointerEvent): void {
+    const trackedTouch = this.touchPositions.has(event.pointerId);
+    if (this.releaseTouch(event)) {
+      return;
+    }
+    if (trackedTouch || event.target === this.fabric.upperCanvasEl) {
+      this.handlePointerCancel();
+    }
+  }
+
   /** 判断键盘事件是否来自文字输入，避免空格平移打断输入 */
   private isTyping(event: KeyboardEvent): boolean {
     const target = event.target;
@@ -3329,6 +3471,9 @@ export class BoardCanvas {
   /** 切换窗口时释放临时按键状态，防止回来后一直停在平移模式 */
   private handleWindowBlur(): void {
     this.spacePressed = false;
+    this.touchPositions.clear();
+    this.pinching = false;
+    this.pinchStart = null;
     this.handlePointerCancel();
     this.updateToolMode();
     this.clearHover();
@@ -3336,7 +3481,7 @@ export class BoardCanvas {
 
   /** 原地切换交互开关，不重建正在显示的图形 */
   private updateToolMode(): void {
-    const panning = this.tool === "hand" || this.spacePressed || this.holdPanning;
+    const panning = this.tool === "hand" || this.spacePressed || this.holdPanning || this.pinching;
     this.fabric.selection = this.tool === "select" && !panning;
     this.fabric.skipTargetFind = panning;
     this.fabric.isDrawingMode = this.tool === "pencil" && !panning;

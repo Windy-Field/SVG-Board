@@ -36,7 +36,7 @@
   --mobile-inspector-max-height: 300px;
   /* 手机上画布对齐、几何点显示和命中使用的屏幕像素 */
   --mobile-canvas-margin: 12px;
-  --mobile-point-min-radius: 7px;
+  --mobile-point-min-radius: 4px;
   --mobile-target-tolerance: 12px;
 }
 

@@ -44,6 +44,12 @@ export class EditorCanvas extends Canvas {
     }
   }
 
+  /** 双指开始缩放时，撤掉尚未完成的框选 */
+  cancelMarquee(): void {
+    this._groupSelector = null;
+    this.clearContext(this.contextTop);
+  }
+
   /** 使用库的像素命中结果，调整目标优先级后继续由库处理拖动 */
   override findTarget(event: TPointerEvent): TargetInfo {
     const result = super.findTarget(event);
