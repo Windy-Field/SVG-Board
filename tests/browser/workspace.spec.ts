@@ -1,5 +1,6 @@
 import { chromium, expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { createDocument, createShape, GRID_SIZE, MAX_NAME_LENGTH } from "../../src/core/model";
 import { parseDocument } from "../../src/storage/document";
 import { createFlowTemplate } from "../../src/objects/templates";
@@ -195,6 +196,62 @@ async function checkToolbar(page: Page): Promise<void> {
   await expect(page.locator("#text-value")).toHaveValue("纵向文本");
   await page.getByRole("button", { name: "保存文字", exact: true }).click();
   await page.screenshot({ path: testArtifact("workspace-toolbar.png") });
+}
+
+/** 双击和双点都能编辑重叠对象中的文本框，保存快捷键会写入最新文字 */
+async function checkTextEditingAndSave(page: Page): Promise<void> {
+  const board = createDocument();
+  const horizontal = createShape("text", { x: 250, y: 220 });
+  horizontal.text = "横排初稿";
+  horizontal.width = 160;
+  const line = createShape("line", { x: 250, y: 230 });
+  line.width = 160;
+  line.layer = 1;
+  const vertical = createShape("text", { x: 530, y: 255 });
+  vertical.text = "竖排初稿";
+  vertical.width = 60;
+  vertical.textDirection = "vertical";
+  board.shapes.push(horizontal, line, vertical);
+  await openBoard(page, board);
+  await useDownloadSave(page);
+
+  const position = await screen(page, { x: 285, y: 230 });
+  await page.mouse.dblclick(position.x, position.y);
+  const inline = page.locator('textarea[data-fabric="textarea"]');
+  await expect(inline).toBeFocused();
+  await inline.fill("横排已更新");
+  const horizontalFile = await downloadWithSaveShortcut(page);
+  expect(horizontalFile.shapes[0].text).toBe("横排已更新");
+
+  await page.setViewportSize({ width: 375, height: 780 });
+  await page.getByRole("button", { name: "适应画布", exact: true }).tap();
+  const verticalPosition = await screen(page, { x: 550, y: 275 });
+  await page.touchscreen.tap(verticalPosition.x, verticalPosition.y);
+  await page.touchscreen.tap(verticalPosition.x, verticalPosition.y);
+  const dialog = page.locator("#text-dialog");
+  const input = page.locator("#text-value");
+  await expect(dialog).toBeVisible();
+  await expect(input).toHaveValue("竖排初稿");
+  await input.fill("竖排已更新");
+  const verticalFile = await downloadWithSaveShortcut(page);
+  await expect(dialog).toBeHidden();
+  expect(verticalFile.shapes[2].text).toBe("竖排已更新");
+}
+
+/** 用保存快捷键下载项目，并按项目格式读取下载的文件 */
+async function downloadWithSaveShortcut(page: Page): Promise<BoardDocument> {
+  const downloading = page.waitForEvent("download");
+  await page.keyboard.press("Control+s");
+  const file = await downloading;
+  expect(file.suggestedFilename()).toMatch(/.svgboard.json$/);
+  const path = await file.path();
+  const contents = await readFile(path, "utf8");
+  return parseDocument(contents);
+}
+
+/** 使用触屏浏览器覆盖鼠标双击、触屏双点和保存快捷键 */
+async function testTextEditingAndSave(): Promise<void> {
+  await runBrowser(checkTextEditingAndSave, true);
 }
 
 /** 按 DOM 顺序读取工具名称，验证截图指定的排列 */
@@ -2850,6 +2907,7 @@ test("保存失败保留当前画板与撤销记录", testSaveFailure);
 test("未保存重载时显示浏览器确认，保存后不再拦截", testLeaveWarning);
 test("多选求交去重并一次撤销批量垂线", testBatchConstruction);
 test("取消文字编辑不拆标签且长标签可保存", testTextCancel);
+test("双击文本框后可用快捷键保存项目文件", testTextEditingAndSave);
 test("PNG 导出显示进度并可在失败后重试", testExportFeedback);
 test("工具图标对齐与纵向文本编辑", testToolbar);
 test("示例连线可拖动且箭头端点吸附网格", testLines);

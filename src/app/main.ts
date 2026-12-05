@@ -604,6 +604,7 @@ async function saveLocalProjectFile(): Promise<void> {
   if (writingProject) {
     return;
   }
+  board.finishTextEditing();
   writingProject = true;
   const active = archives.active;
   const project = board.document;
@@ -1402,6 +1403,32 @@ function handleChange(event: Event): void {
   }
 }
 
+/** 在文字控件处理按键前接管保存快捷键，始终阻止浏览器保存网页 */
+async function handleSaveShortcut(event: KeyboardEvent): Promise<void> {
+  if ((!event.ctrlKey && !event.metaKey) || event.key.toLowerCase() !== "s") {
+    return;
+  }
+  event.preventDefault();
+  const activeDialog = document.querySelector("dialog[open]");
+  if (activeDialog !== null) {
+    const textDialog = getDialog("text-dialog");
+    if (activeDialog !== textDialog) {
+      return;
+    }
+    const form = getElement("text-form");
+    if (form instanceof HTMLFormElement) {
+      form.requestSubmit();
+    }
+    // 校验失败时留在文字对话框，等用户改完再保存
+    if (textDialog.open) {
+      return;
+    }
+  } else if (event.target instanceof HTMLElement) {
+    event.target.blur();
+  }
+  await executeAction("save");
+}
+
 /** 键盘操作不干扰输入框、原生文本编辑或打开的对话框 */
 async function handleKeyDown(event: KeyboardEvent): Promise<void> {
   if (event.defaultPrevented) {
@@ -1409,15 +1436,6 @@ async function handleKeyDown(event: KeyboardEvent): Promise<void> {
   }
   const key = event.key.toLowerCase();
   const activeDialog = document.querySelector("dialog[open]");
-  if ((event.ctrlKey || event.metaKey) && key === "s" && activeDialog === null) {
-    event.preventDefault();
-    // 先提交还在输入框里的内容，文件才会包含刚输入的修改
-    if (event.target instanceof HTMLElement) {
-      event.target.blur();
-    }
-    await executeAction("save");
-    return;
-  }
   if (
     event.target instanceof HTMLInputElement ||
     event.target instanceof HTMLTextAreaElement ||
@@ -1643,6 +1661,7 @@ getInput("document-name").addEventListener("input", syncLeaveWarning);
 getElement("description-editor").addEventListener("input", syncLeaveWarning);
 getElement("text-value").addEventListener("input", syncLeaveWarning);
 getDialog("text-dialog").addEventListener("close", syncLeaveWarning);
+document.addEventListener("keydown", handleSaveShortcut, { capture: true });
 document.addEventListener("keydown", handleKeyDown);
 document.addEventListener("paste", handleSvgPaste);
 getInput("file-input").addEventListener("change", handleFileChange);

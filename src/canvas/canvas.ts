@@ -104,6 +104,9 @@ const TARGET_TOLERANCE = 7;
 const GRID_RADIUS = 1.05;
 // 单击与拖动的区分距离，单位为屏幕像素
 const CLICK_DISTANCE = 4;
+// 双击两次触屏的最大间隔和位置偏差，单位为毫秒和屏幕像素
+const DOUBLE_TAP_INTERVAL = 350;
+const DOUBLE_TAP_DISTANCE = 12;
 // 几何点命中的容差，单位为屏幕像素
 const POINT_HIT_DISTANCE = 12;
 // 几何工具选择直边时允许的指针偏差，单位为屏幕像素
@@ -212,6 +215,7 @@ export class BoardCanvas {
   private touchPositions = new Map<number, BoardPoint>();
   private pinching = false;
   private pinchStart: PinchStart | null = null;
+  private lastTextTap: { id: string; position: BoardPoint; time: number } | null = null;
   private feedback: CanvasFeedback;
   private transforming = false;
   private modificationPending = false;
@@ -395,6 +399,14 @@ export class BoardCanvas {
     const id = this.ids.get(object);
     const shape = findShape(this.document, id || "");
     return shape !== undefined && object.text !== shape.text;
+  }
+
+  /** 保存项目之前结束原地编辑，把最新文字同步到作品 */
+  finishTextEditing(): void {
+    const object = this.fabric.getActiveObject();
+    if (object instanceof Textbox && object.isEditing) {
+      object.exitEditing();
+    }
   }
 
   /** 返回选区在工作区内的位置，供浮动文本工具栏使用 */
@@ -1288,16 +1300,13 @@ export class BoardCanvas {
   }
 
   /** 原生文本编辑结束后保存文字，编辑期间不重建输入对象 */
-  private handleTextExited(): void {
+  private handleTextExited(event: { target: FabricObject }): void {
     if (this.rebuilding) {
       return;
     }
-    const object = this.fabric.getActiveObject();
-    if (object !== undefined) {
-      this.syncObject(object);
-      this.modificationPending = true;
-      queueMicrotask(this.finishModification.bind(this));
-    }
+    this.syncObject(event.target);
+    this.modificationPending = true;
+    queueMicrotask(this.finishModification.bind(this));
   }
 
   /** 重新计算构造与标签，退化的交点立即隐藏，恢复有效后再次显示 */
@@ -2619,7 +2628,7 @@ export class BoardCanvas {
     this.callbacks.selected();
   }
 
-  /** 双击图形编辑标签，独立文字继续使用库的原生文字编辑 */
+  /** 双击结束路径绘制，或在选择模式下编辑命中的文字 */
   private handleDoubleClick(event: TPointerEventInfo<TPointerEvent>): void {
     if (this.tool === "custom-polygon" && !this.settings.readOnly && !this.spacePressed) {
       this.finishPolygon();
@@ -2629,21 +2638,102 @@ export class BoardCanvas {
       this.finishPen(false);
       return;
     }
-    if (this.settings.readOnly || event.target === undefined || this.tool !== "select") {
+    if (this.settings.readOnly || this.tool !== "select" || this.spacePressed || this.pinching) {
+      return;
+    }
+    const textId = this.textBoxAt(event.e);
+    if (textId !== undefined) {
+      this.editTextBox(textId, event.e);
+      return;
+    }
+    if (event.target === undefined) {
       return;
     }
     const id = this.ids.get(event.target);
     if (id !== undefined) {
-      const shape = findShape(this.document, id);
-      if (
-        event.target instanceof Textbox &&
-        shape !== undefined &&
-        shape.textDirection !== "vertical"
-      ) {
-        return;
-      }
       this.callbacks.editText(id);
     }
+  }
+
+  /** 从实际命中的对象查找文本框，组合选区和重叠图形也能双击编辑 */
+  private textBoxAt(event: TPointerEvent): string | undefined {
+    const position = this.fabric.getScenePoint(event);
+    const active = this.fabric.getActiveObject();
+    if (active instanceof Textbox) {
+      const hit = this.fabric.searchPossibleTargets([active], position);
+      if (hit.target === active) {
+        return this.ids.get(active);
+      }
+    }
+    for (const id of this.overlapCandidates(position)) {
+      if (this.objects.get(id) instanceof Textbox) {
+        return id;
+      }
+    }
+    return undefined;
+  }
+
+  /** 横排文字原地编辑，竖排文字继续使用编辑对话框 */
+  private editTextBox(id: string, event: TPointerEvent): void {
+    const shape = findShape(this.document, id);
+    if (this.settings.readOnly || shape === undefined || shape.hidden || shape.locked) {
+      return;
+    }
+    if (shape.textDirection === "vertical") {
+      this.callbacks.editText(id);
+      return;
+    }
+    if (this.fabric.getActiveObject() !== this.objects.get(id)) {
+      this.applyClickTarget("single:" + id);
+      this.finishModification();
+    }
+    const object = this.objects.get(id);
+    if (object instanceof Textbox && !object.isEditing) {
+      object.enterEditing(event);
+      object.setCursorByClick(event);
+      this.fabric.requestRenderAll();
+    }
+  }
+
+  /** 手机上两次轻点同一文本框即可编辑，拖动和捏合会打断双击 */
+  private handleTextTap(event: PointerEvent): boolean {
+    const press = this.holdPosition;
+    const previous = this.lastTextTap;
+    this.lastTextTap = null;
+    if (
+      press === null ||
+      press.pointerId !== event.pointerId ||
+      this.holdPanning ||
+      this.settings.readOnly ||
+      this.tool !== "select" ||
+      this.spacePressed ||
+      this.transforming
+    ) {
+      return false;
+    }
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) >= CLICK_DISTANCE) {
+      return false;
+    }
+    const id = this.textBoxAt(event);
+    if (id === undefined) {
+      return false;
+    }
+    const position = { x: event.clientX, y: event.clientY };
+    if (
+      previous !== null &&
+      previous.id === id &&
+      event.timeStamp - previous.time <= DOUBLE_TAP_INTERVAL &&
+      Math.hypot(position.x - previous.position.x, position.y - previous.position.y) <=
+        DOUBLE_TAP_DISTANCE
+    ) {
+      this.overlapClick = null;
+      this.selectionClick = null;
+      // 等 Fabric 处理完松手，再把焦点交给正在编辑的文字
+      queueMicrotask(this.editTextBox.bind(this, id, event));
+      return true;
+    }
+    this.lastTextTap = { id: id, position: position, time: event.timeStamp };
+    return false;
   }
 
   /** 在库开始拖动前选中整个逻辑组，首次拖动就能一起移动 */
@@ -2905,6 +2995,7 @@ export class BoardCanvas {
   private startPinch(): void {
     if (!this.pinching) {
       this.pinching = true;
+      this.lastTextTap = null;
       // 如果第一根手指已平移画布，双指接手时从当前视角继续
       if (this.gesture !== null && this.gesture.shape === null) {
         this.gesture.view = { x: this.viewport.x, y: this.viewport.y };
@@ -3246,6 +3337,10 @@ export class BoardCanvas {
     if (this.releaseTouch(event)) {
       return;
     }
+    if (event.pointerType === "touch" && this.handleTextTap(event)) {
+      this.clearHold();
+      return;
+    }
     this.clearHold();
     if (this.holdPanning) {
       if (this.blankPanning && this.gesture !== null) {
@@ -3391,6 +3486,7 @@ export class BoardCanvas {
 
   /** 系统取消触控手势时撤回草稿和未完成变换 */
   private handlePointerCancel(): void {
+    this.lastTextTap = null;
     this.rightSelection = null;
     this.selectionClick = null;
     this.feedback.setMarquee(null);
