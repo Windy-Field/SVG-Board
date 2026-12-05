@@ -31,6 +31,13 @@
   --svg-source-min-height: 96px;
   /* 多边形边数输入框高度 */
   --polygon-input-height: 40px;
+  /* 手机面板最多占工作区的比例，并留出底部按钮的位置 */
+  --mobile-inspector-height: 38cqh;
+  --mobile-inspector-max-height: 300px;
+  /* 手机上画布对齐、几何点显示和命中使用的屏幕像素 */
+  --mobile-canvas-margin: 12px;
+  --mobile-point-min-radius: 7px;
+  --mobile-target-tolerance: 12px;
 }
 
 /* 应用三行网格框架：置顶标题栏、自适应工作区与底部状态栏 */
@@ -754,9 +761,6 @@ input[type="checkbox"] {
 
 /* 平板与中等宽度工作区布局 */
 @media (max-width: 60rem) {
-  #app {
-  }
-
   .workspace {
     --inspector-width: var(--inspector-width-tablet);
     grid-template-columns: var(--rail-width-tablet) minmax(0, 1fr) var(--inspector-width);
@@ -771,7 +775,7 @@ input[type="checkbox"] {
   }
 }
 
-/* 手机与窄屏工作区布局：右侧检查器改为悬浮抽屉，左侧工具保持高度自适应 */
+/* 窄屏用底部面板，保留上方的绘图区和左侧工具栏 */
 @media (max-width: 45rem) {
   #app {
     grid-template-rows: auto minmax(0, 1fr) var(--statusbar-height-mobile);
@@ -782,13 +786,24 @@ input[type="checkbox"] {
     grid-template-columns: var(--rail-width-mobile) minmax(0, 1fr);
   }
 
+  .canvas-host {
+    --canvas-fit-margin: var(--mobile-canvas-margin);
+    --canvas-point-min-radius: var(--mobile-point-min-radius);
+    --canvas-target-tolerance: var(--mobile-target-tolerance);
+  }
+
   .inspector {
-    display: flex;
+    --inspector-panel-translate: 0 var(--panel-offset);
     position: absolute;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    width: min(280px, calc(100% - var(--rail-width-mobile)));
+    right: var(--space-md);
+    bottom: calc(var(--space-md) + var(--control-height) + var(--compact-gap));
+    left: calc(var(--rail-width-mobile) + var(--space-md));
+    width: auto;
+    justify-self: stretch;
+    height: min(var(--mobile-inspector-height), var(--mobile-inspector-max-height));
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-card);
+    overscroll-behavior: contain;
     z-index: var(--z-raised);
     box-shadow: var(--shadow-lg);
   }

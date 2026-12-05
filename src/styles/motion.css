@@ -1,6 +1,6 @@
 /* 控件和面板的过渡效果，位移统一在这里设置 */
 :root {
-  /* 检查器收起时的水平滑出位移 */
+  /* 检查器收起时的滑出距离 */
   --panel-offset: 12px;
   /* 模态对话框淡入时的垂直位移 */
   --dialog-offset: 8px;
@@ -39,7 +39,7 @@ select {
 }
 
 .workspace.inspector-hidden .inspector {
-  translate: var(--panel-offset) 0;
+  translate: var(--inspector-panel-translate, var(--panel-offset) 0);
 }
 
 .tool-menu,

@@ -94,6 +94,8 @@ const AUTOSAVE_DELAY = 300;
 const LARGE_MOVE_DISTANCE = 10;
 // 点击缩放按钮时的倍率，大于 1，缩小时使用它的倒数
 const ZOOM_BUTTON_FACTOR = 1.2;
+// 窄屏上由用户主动打开属性面板，避免点选时遮住正在编辑的画布
+const NARROW_WORKSPACE = window.matchMedia("(max-width: 45rem)");
 let board: BoardCanvas;
 const history = new History();
 let clipboard: Shape[] = [];
@@ -209,10 +211,12 @@ function refreshPanels(): void {
   refreshTextToolbar();
   const selection = board.selectedIds.join(",");
   if (selected.length > 0 && selection !== previousSelection && board.tool === "select") {
-    setSidebar(true);
-    if (board.settings.inspectorOpen === false) {
-      board.settings.inspectorOpen = true;
-      scheduleSave();
+    if (!NARROW_WORKSPACE.matches) {
+      setSidebar(true);
+      if (board.settings.inspectorOpen === false) {
+        board.settings.inspectorOpen = true;
+        scheduleSave();
+      }
     }
     if (getElement("objects-panel").hidden) {
       getElement("description-panel").hidden = true;
@@ -280,7 +284,7 @@ function replaceDocument(document: BoardDocument): void {
 function showDocument(document: BoardDocument): void {
   closePagePicker();
   const savedInspector = document.settings && document.settings.inspectorOpen;
-  let inspectorOpen = !window.matchMedia("(max-width: 45rem)").matches;
+  let inspectorOpen = !NARROW_WORKSPACE.matches;
   if (savedInspector !== undefined) {
     inspectorOpen = savedInspector;
   }
@@ -1606,7 +1610,7 @@ archives = new Archives();
 const initial = loadInitialDocument();
 if (initial.settings !== undefined && initial.settings.inspectorOpen !== undefined) {
   setSidebar(initial.settings.inspectorOpen);
-} else if (window.matchMedia("(max-width: 45rem)").matches) {
+} else if (NARROW_WORKSPACE.matches) {
   setSidebar(false);
 }
 if (archives.find(archives.active) === undefined) {

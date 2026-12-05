@@ -1,4 +1,4 @@
-import { ActiveSelection, Path, PencilBrush, Point, Textbox } from "fabric";
+import { ActiveSelection, Circle, Path, PencilBrush, Point, Textbox } from "fabric";
 import type { FabricObject, TPointerEvent, TPointerEventInfo } from "fabric";
 import { isNode } from "../storage/document";
 import { compareLayers } from "../core/model";
@@ -97,6 +97,8 @@ import type {
 
 // 适应画布时四周预留的屏幕像素
 const CANVAS_MARGIN = 40;
+// 默认命中容差，窄屏可以通过画布样式增大，单位为屏幕像素
+const TARGET_TOLERANCE = 7;
 // 网格点半径，单位为屏幕像素
 const GRID_RADIUS = 1.05;
 // 单击与拖动的区分距离，单位为屏幕像素
@@ -198,6 +200,7 @@ export class BoardCanvas {
   private gesture: DrawingGesture | null = null;
   private rebuilding = false;
   private initialFit = false;
+  private pointMinRadius = 0;
   private feedback: CanvasFeedback;
   private transforming = false;
   private modificationPending = false;
@@ -252,11 +255,12 @@ export class BoardCanvas {
       enablePointerEvents: true,
       stopContextMenu: true,
       enableRetinaScaling: true,
-      targetFindTolerance: 7
+      targetFindTolerance: TARGET_TOLERANCE
     });
     this.fabric.upperCanvasEl.setAttribute("aria-label", "绘图画布");
     this.fabric.upperCanvasEl.setAttribute("tabindex", "0");
-    this.feedback = new CanvasFeedback(this.fabric);
+    this.feedback = new CanvasFeedback(this.fabric, this.pointScreenRadius.bind(this));
+    this.readDisplaySizes();
     this.fabric.upperCanvasEl.addEventListener(
       "pointerdown",
       this.handleBeforePointerDown.bind(this),
@@ -302,6 +306,7 @@ export class BoardCanvas {
     if (this.initialFit && width === this.fabric.getWidth() && height === this.fabric.getHeight()) {
       return;
     }
+    this.readDisplaySizes();
     this.fabric.setDimensions({ width: width, height: height });
     if (!this.initialFit) {
       this.initialFit = true;
@@ -310,8 +315,47 @@ export class BoardCanvas {
     }
     // 改尺寸会清空画布，在浏览器显示这一帧前恢复内容
     this.refreshExtendedLines();
+    this.refreshPointDisplay();
     this.fabric.renderAll();
     this.callbacks.viewChanged();
+  }
+
+  /** 从画布样式读取点的最小显示半径和对象命中容差 */
+  private readDisplaySizes(): void {
+    const styles = getComputedStyle(this.host);
+    this.pointMinRadius =
+      Number.parseFloat(styles.getPropertyValue("--canvas-point-min-radius")) || 0;
+    const tolerance = Number.parseFloat(styles.getPropertyValue("--canvas-target-tolerance"));
+    this.fabric.setTargetFindTolerance(tolerance || TARGET_TOLERANCE);
+  }
+
+  /** 返回点在屏幕上的半径，窄屏缩小画布时仍能看清几何点 */
+  private pointScreenRadius(shape: Shape): number {
+    return Math.max(shape.pointRadius * this.viewport.zoom, this.pointMinRadius);
+  }
+
+  /** 调整画布对象的显示半径，存档和导出仍使用作品里的尺寸 */
+  private sizePointObject(object: FabricObject, shape: Shape): void {
+    if (shape.kind !== "point" || !(object instanceof Circle)) {
+      return;
+    }
+    const radius = this.pointScreenRadius(shape) / this.viewport.zoom;
+    if (object.radius !== radius) {
+      object.setRadius(radius);
+      object.setCoords();
+    }
+  }
+
+  /** 缩放或调整窗口后，更新已经显示在画布上的几何点 */
+  private refreshPointDisplay(): void {
+    for (const shape of this.document.shapes) {
+      if (shape.kind === "point") {
+        const object = this.objects.get(shape.id);
+        if (object !== undefined) {
+          this.sizePointObject(object, shape);
+        }
+      }
+    }
   }
 
   /** 返回已选中的作品对象，忽略已经删除的编号 */
@@ -567,7 +611,7 @@ export class BoardCanvas {
   /** 点的外缘保持屏幕尺寸，圆预览按画布缩放显示实际半径 */
   private pointConstructionMark(shape: Shape): ConstructionMark {
     if (shape.kind === "point") {
-      const radius = shape.pointRadius * this.viewport.zoom + POINT_HIGHLIGHT_GAP;
+      const radius = this.pointScreenRadius(shape) + POINT_HIGHLIGHT_GAP;
       return { point: shape, radius: radius };
     }
     if (shape.kind === "ellipse") {
@@ -601,8 +645,11 @@ export class BoardCanvas {
 
   /** 将整个画板放进工作区，手动适应时保存新的视角 */
   fit(save = false): void {
-    const width = Math.max(CANVAS_MARGIN * 2, this.host.clientWidth - CANVAS_MARGIN * 2);
-    const height = Math.max(CANVAS_MARGIN * 2, this.host.clientHeight - CANVAS_MARGIN * 2);
+    const styles = getComputedStyle(this.host);
+    const fitMargin = Number.parseFloat(styles.getPropertyValue("--canvas-fit-margin"));
+    const margin = fitMargin || CANVAS_MARGIN;
+    const width = Math.max(margin * 2, this.host.clientWidth - margin * 2);
+    const height = Math.max(margin * 2, this.host.clientHeight - margin * 2);
     let bounds = { x: 0, y: 0, width: this.document.width, height: this.document.height };
     const objects = this.fabric.getObjects();
     if (objects.length > 0) {
@@ -617,7 +664,11 @@ export class BoardCanvas {
         let box = object.getBoundingRect();
         const id = this.ids.get(object);
         const shape = findShape(this.document, id || "");
-        if (shape !== undefined && shape.kind === "line" && shape.lineType !== "segment") {
+        if (
+          shape !== undefined &&
+          ((shape.kind === "point" && this.pointMinRadius > 0) ||
+            (shape.kind === "line" && shape.lineType !== "segment"))
+        ) {
           const anchors = getRotatedBounds(shape);
           box = { left: anchors.x, top: anchors.y, width: anchors.width, height: anchors.height };
         }
@@ -628,10 +679,10 @@ export class BoardCanvas {
       }
       if (Number.isFinite(left)) {
         bounds = {
-          x: left - CANVAS_MARGIN,
-          y: top - CANVAS_MARGIN,
-          width: right - left + CANVAS_MARGIN * 2,
-          height: bottom - top + CANVAS_MARGIN * 2
+          x: left - margin,
+          y: top - margin,
+          width: right - left + margin * 2,
+          height: bottom - top + margin * 2
         };
       }
     }
@@ -661,6 +712,7 @@ export class BoardCanvas {
     this.viewport.x = transform[4];
     this.viewport.y = transform[5];
     this.refreshExtendedLines();
+    this.refreshPointDisplay();
     this.updateConstructionFeedback();
     this.callbacks.viewChanged(true);
     this.fabric.renderAll();
@@ -668,6 +720,7 @@ export class BoardCanvas {
 
   /** 将模型中的视角写入库，同步状态栏 */
   private applyViewport(save = false): void {
+    const zoomChanged = this.fabric.getZoom() !== this.viewport.zoom;
     this.fabric.setViewportTransform([
       this.viewport.zoom,
       0,
@@ -677,6 +730,9 @@ export class BoardCanvas {
       this.viewport.y
     ]);
     this.refreshExtendedLines();
+    if (zoomChanged) {
+      this.refreshPointDisplay();
+    }
     this.updateConstructionFeedback();
     this.callbacks.viewChanged(save);
     this.fabric.renderAll();
@@ -1239,6 +1295,7 @@ export class BoardCanvas {
         object.visible = !shape.hidden && !invalid.has(shape.id);
         if (object.visible) {
           updateFabricGeometry(object, shape, bounds, document.shapes);
+          this.sizePointObject(object, shape);
         }
       }
       if (object !== undefined && shape.locked) {
@@ -2109,6 +2166,7 @@ export class BoardCanvas {
       previous.dispose();
     }
     const preview = createFabricShape(shape, this.viewBounds(), this.document.shapes);
+    this.sizePointObject(preview, shape);
     preview.set({ selectable: false, evented: false, opacity: PREVIEW_OPACITY });
     this.fabric.add(preview);
     this.objects.set(shape.id, preview);
@@ -3399,6 +3457,7 @@ export class BoardCanvas {
         continue;
       }
       const object = createFabricShape(shape, this.viewBounds(), this.document.shapes);
+      this.sizePointObject(object, shape);
       this.configureObject(shape, object);
       object.visible = !invalid.has(shape.id);
       this.fabric.add(object);

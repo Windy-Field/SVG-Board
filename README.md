@@ -162,7 +162,7 @@ npm run dev
 | `npm run examples`     | 根据内置模板重新生成并校验 `examples/` 示例作品文件                        |
 | `npm run build`        | 校验类型后构建离线单文件 `artifacts/dist/editor.html` 与许可目录           |
 | `npm run preview`      | 本地启动静态预览服务器检查构建结果                                         |
-| `npm run package`      | 执行完整构建并打包生成可直接分发的 `artifacts/release/SVG-Board-1.5.0.zip` |
+| `npm run package`      | 执行完整构建并打包生成可直接分发的 `artifacts/release/SVG-Board-1.5.1.zip` |
 
 如果你在 Windows 上打算复用系统自带的 Microsoft Edge 来跑端到端测试，可以在启动测试前先指定浏览器通道：
 
@@ -175,6 +175,7 @@ npm run test:browser
 
 ## 近期版本
 
+- **1.5.1**：手机属性栏移到底部，减少对绘图区的遮挡。缩小画布留白，并放大几何点的屏幕显示，方便触控选取。
 - **1.5.0**：默认使用浅色界面，按用途整理顶栏。线条和常用图形的控制点可联动，点名和线名可按逆时针批量标注，文本框可自由放置和拖动。
 - **1.4.0**：新增浅色与深色界面切换，偏好保存在当前浏览器，画布背景保持独立。
 - **1.3.0**：改用深灰工作区，保留工具折叠分组。几何构造支持来源高亮和结果预览，按住 `Alt` 可暂时跳过点吸附。

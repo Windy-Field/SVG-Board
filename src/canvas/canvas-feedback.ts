@@ -40,6 +40,7 @@ export type ConstructionMark =
 /** 绘制画布提示和绘制草稿，不创建作品对象，也不参与保存与撤销 */
 export class CanvasFeedback {
   private canvas: Canvas;
+  private pointScreenRadius: (shape: Shape) => number;
   private hovered: FabricObject | null = null;
   private marquee: Bounds | null = null;
   private locked: LockedObject[] = [];
@@ -55,8 +56,9 @@ export class CanvasFeedback {
   private movingControlPoints: Shape[] = [];
 
   /** 绑定库的绘制事件，在场景绘制后补充鼠标指向提示 */
-  constructor(canvas: Canvas) {
+  constructor(canvas: Canvas, pointScreenRadius: (shape: Shape) => number) {
     this.canvas = canvas;
+    this.pointScreenRadius = pointScreenRadius;
     canvas.on("after:render", this.draw.bind(this));
   }
 
@@ -324,7 +326,7 @@ export class CanvasFeedback {
     context.save();
     for (const point of this.movingControlPoints) {
       const position = this.screenPoint(point);
-      const radius = Math.max(point.pointRadius * zoom, MOVING_POINT_MIN_RADIUS);
+      const radius = Math.max(this.pointScreenRadius(point), MOVING_POINT_MIN_RADIUS);
       context.beginPath();
       context.arc(position.x, position.y, radius, 0, Math.PI * 2);
       context.fillStyle = point.fill;

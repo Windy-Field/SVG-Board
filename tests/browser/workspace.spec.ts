@@ -19,10 +19,13 @@ const WORKSPACE_SCREENSHOT_NAME = "workspace-flowchart.png";
 const SCREENSHOT_CENTER_TOLERANCE = 4;
 
 /** 使用独立浏览器运行一次工作台操作，页面异常同样视为失败 */
-async function runBrowser(check: (page: Page) => Promise<void>): Promise<void> {
+async function runBrowser(check: (page: Page) => Promise<void>, hasTouch = false): Promise<void> {
   const browser = await chromium.launch({ channel: CHANNEL });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 900 },
+      hasTouch: hasTouch
+    });
     const errors: string[] = [];
     /** 保存浏览器事件错误 */
     function capture(error: Error): void {
@@ -2525,6 +2528,67 @@ async function testSidebarStability(): Promise<void> {
   await runBrowser(checkSidebarStability);
 }
 
+/** 检查手机面板只盖底部，点选小点时保留画布和作品尺寸 */
+async function checkMobileWorkspace(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 375, height: 780 });
+  const board = createDocument();
+  const upper = createShape("point", { x: 300, y: 200 });
+  upper.pointRadius = 2;
+  upper.fill = "#ff0000";
+  const lower = createShape("point", { x: 900, y: 500 });
+  board.shapes.push(upper, lower);
+  await openBoard(page, board);
+  const canvas = page.locator("#canvas-host");
+  const closedSize = await canvas.boundingBox();
+  if (closedSize === null) {
+    throw new Error("画布未显示");
+  }
+  const position = await screen(page, upper);
+  const panel = page.locator("#inspector");
+  const toggle = page.locator("#inspector-button");
+  await expect(panel).toBeHidden();
+
+  /** 查找几何点右侧五个屏幕像素处的红色填充 */
+  function hasPointFill(element: Element, target: Point): boolean {
+    if (!(element instanceof HTMLCanvasElement)) {
+      return false;
+    }
+    const context = element.getContext("2d");
+    if (context === null) {
+      return false;
+    }
+    const bounds = element.getBoundingClientRect();
+    const scale = element.width / bounds.width;
+    const x = Math.round((target.x + 5 - bounds.x) * scale);
+    const y = Math.round((target.y - bounds.y) * scale);
+    const pixel = context.getImageData(x, y, 1, 1).data;
+    return pixel[0] > 180 && pixel[1] < 50 && pixel[2] < 50;
+  }
+  expect(await page.locator(".lower-canvas").evaluate(hasPointFill, position)).toBe(true);
+  await page.touchscreen.tap(position.x + 5, position.y);
+  await expect(page.locator("#selection-count")).toHaveText("已选择 1");
+  await expect(panel).toBeHidden();
+
+  await toggle.tap();
+  await expect(panel).toBeVisible();
+  const openSize = await panel.boundingBox();
+  if (openSize === null) {
+    throw new Error("属性面板未显示");
+  }
+  expect(openSize.height).toBeLessThan(closedSize.height * 0.4);
+  expect(await canvas.boundingBox()).toEqual(closedSize);
+  await expect(page.getByRole("spinbutton", { name: "点半径", exact: true })).toHaveValue("2");
+  await page.locator("#objects-tab").tap();
+  await expect(page.locator("#objects-panel")).toBeVisible();
+  await toggle.tap();
+  await expect(panel).toBeHidden();
+}
+
+/** 使用触屏浏览器检查窄屏工作区 */
+async function testMobileWorkspace(): Promise<void> {
+  await runBrowser(checkMobileWorkspace, true);
+}
+
 /** 验证连续操作替换提示并重新计时，淡出时仍保留文字 */
 async function checkToastMotion(page: Page): Promise<void> {
   await openBoard(page, createDocument());
@@ -2695,6 +2759,7 @@ async function testDeleteToast(): Promise<void> {
 test("提示停留两秒，新提示重新计时并支持减少动态效果", testToastMotion);
 test("删除只提示数量，撤销与重做不弹窗", testDeleteToast);
 test("侧栏开合不闪白且切换标题不移位", testSidebarStability);
+test("手机底部面板保留画布和小点触控", testMobileWorkspace);
 test("保存失败保留当前画板与撤销记录", testSaveFailure);
 test("未保存重载时显示浏览器确认，保存后不再拦截", testLeaveWarning);
 test("多选求交去重并一次撤销批量垂线", testBatchConstruction);
