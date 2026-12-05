@@ -7,6 +7,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 // 开发服务默认端口，可通过 --port 指定
 const DEFAULT_PORT = 5173;
+// 测试截图和下载由测试过程生成，不参与开发页面热更新
+const IGNORED_WATCH_DIRECTORY = /(^|[\\/])artifacts([\\/]|$)/;
 let server: ViteDevServer | undefined;
 let watcher: RollupWatcher | undefined;
 
@@ -58,7 +60,14 @@ async function startDevelopment(): Promise<void> {
       port = requested;
     }
   }
-  const result = await build({ configFile: VITE_CONFIG, build: { watch: {} } });
+  // 监听重建时保留上一版离线文件，双击入口不会在构建期间落到空目录
+  const result = await build({
+    configFile: VITE_CONFIG,
+    build: {
+      watch: { exclude: IGNORED_WATCH_DIRECTORY },
+      emptyOutDir: false
+    }
+  });
   if (!Array.isArray(result) && "on" in result) {
     watcher = result;
     watcher.on("event", handleBuild);
@@ -66,7 +75,11 @@ async function startDevelopment(): Promise<void> {
   server = await createServer({
     configFile: VITE_CONFIG,
     plugins: [{ name: "svg-board-runtime", configureServer: configureRuntime }],
-    server: { host: "127.0.0.1", port: port }
+    server: {
+      host: "127.0.0.1",
+      port: port,
+      watch: { ignored: IGNORED_WATCH_DIRECTORY }
+    }
   });
   await server.listen();
   server.printUrls();
