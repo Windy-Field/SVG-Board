@@ -139,7 +139,6 @@ const POLYGON_CLOSE_DISTANCE = 10;
 /** 画布通过回调报告作品、选择和视口变化 */
 export interface CanvasCallbacks {
   changed(): void;
-  draftChanged(): void;
   constructed(result: ConstructionResult): void;
   selected(): void;
   viewChanged(save?: boolean): void;
@@ -293,8 +292,6 @@ export class BoardCanvas {
     this.fabric.on("object:scaling", this.handleTransforming.bind(this));
     this.fabric.on("object:rotating", this.handleTransforming.bind(this));
     this.fabric.on("object:modified", this.handleModified.bind(this));
-    this.fabric.on("text:editing:exited", this.handleTextExited.bind(this));
-    this.fabric.on("text:changed", callbacks.draftChanged);
     this.fabric.on("path:created", this.handlePathCreated.bind(this));
     this.fabric.on("object:modifyPath", this.handleTransforming.bind(this));
     this.fabric.on("before:render", this.drawGrid.bind(this));
@@ -388,25 +385,6 @@ export class BoardCanvas {
       }
     }
     return selected;
-  }
-
-  /** 原地编辑的文字尚未写回作品时返回 true */
-  hasTextDraft(): boolean {
-    const object = this.fabric.getActiveObject();
-    if (!(object instanceof Textbox) || !object.isEditing) {
-      return false;
-    }
-    const id = this.ids.get(object);
-    const shape = findShape(this.document, id || "");
-    return shape !== undefined && object.text !== shape.text;
-  }
-
-  /** 保存项目之前结束原地编辑，把最新文字同步到作品 */
-  finishTextEditing(): void {
-    const object = this.fabric.getActiveObject();
-    if (object instanceof Textbox && object.isEditing) {
-      object.exitEditing();
-    }
   }
 
   /** 返回选区在工作区内的位置，供浮动文本工具栏使用 */
@@ -1116,10 +1094,6 @@ export class BoardCanvas {
     shape.rotation = object.getTotalAngle();
     if (object instanceof Textbox) {
       shape.width = object.width * scale.x;
-      shape.text = object.text;
-      if (shape.textDirection === "vertical") {
-        shape.text = object.text.replace(/\n/g, "");
-      }
       shape.fontSize = Math.min(
         MAX_FONT_SIZE,
         Math.max(MIN_FONT_SIZE, (original.fontSize * scale.y) / initialScale.y)
@@ -1299,16 +1273,6 @@ export class BoardCanvas {
     return true;
   }
 
-  /** 原生文本编辑结束后保存文字，编辑期间不重建输入对象 */
-  private handleTextExited(event: { target: FabricObject }): void {
-    if (this.rebuilding) {
-      return;
-    }
-    this.syncObject(event.target);
-    this.modificationPending = true;
-    queueMicrotask(this.finishModification.bind(this));
-  }
-
   /** 重新计算构造与标签，退化的交点立即隐藏，恢复有效后再次显示 */
   private refreshRelationships(document: BoardDocument = this.document): void {
     const invalid = updateRelations(document);
@@ -1392,12 +1356,8 @@ export class BoardCanvas {
       controls.install(object);
     }
     if (object instanceof Textbox) {
-      // 组内文字通过对话框编辑，点击轮换选区时不会打断输入
-      object.editable =
-        !this.settings.readOnly &&
-        !shape.locked &&
-        shape.textDirection !== "vertical" &&
-        shape.group === "";
+      // 文字统一在对话框里编辑，画布上的选区变化不会打断输入
+      object.editable = false;
     }
     if (this.tool === "select") {
       object.hoverCursor = "move";
@@ -2645,9 +2605,9 @@ export class BoardCanvas {
     if (this.settings.readOnly || this.tool !== "select" || this.spacePressed || this.pinching) {
       return;
     }
-    const textId = this.textBoxAt(event.e);
+    const textId = this.textAt(event.e);
     if (textId !== undefined) {
-      this.editTextBox(textId, event.e);
+      this.callbacks.editText(textId);
       return;
     }
     if (event.target === undefined) {
@@ -2659,44 +2619,40 @@ export class BoardCanvas {
     }
   }
 
-  /** 从实际命中的对象查找文本框，组合选区和重叠图形也能双击编辑 */
-  private textBoxAt(event: TPointerEvent): string | undefined {
+  /** 查找指针命中的文本框或图形标签，优先使用上层文字 */
+  private textAt(event: TPointerEvent): string | undefined {
     const position = this.fabric.getScenePoint(event);
-    const active = this.fabric.getActiveObject();
-    if (active instanceof Textbox) {
-      const hit = this.fabric.searchPossibleTargets([active], position);
-      if (hit.target === active) {
-        return this.ids.get(active);
+    const viewport = this.fabric.getViewportPoint(event);
+    const objects = this.fabric.getObjects();
+    objects.reverse();
+    for (const object of objects) {
+      if (
+        !(object instanceof Textbox) ||
+        !object.visible ||
+        !object.evented ||
+        object.opacity === 0
+      ) {
+        continue;
       }
-    }
-    for (const id of this.overlapCandidates(position)) {
-      if (this.objects.get(id) instanceof Textbox) {
+      if (object.path !== undefined) {
+        // 路径文字可能超出文本框边界，按实际绘制的字形命中
+        if (this.fabric.isTargetTransparent(object, viewport.x, viewport.y)) {
+          continue;
+        }
+      } else if (this.fabric.searchPossibleTargets([object], position).target !== object) {
+        continue;
+      }
+      const id = this.ids.get(object);
+      if (id !== undefined) {
         return id;
+      }
+      for (const entry of this.labels) {
+        if (entry[1] === object) {
+          return entry[0];
+        }
       }
     }
     return undefined;
-  }
-
-  /** 竖排或组内文字打开对话框，独立横排文字可在画布上直接编辑 */
-  private editTextBox(id: string, event: TPointerEvent): void {
-    const shape = findShape(this.document, id);
-    if (this.settings.readOnly || shape === undefined || shape.hidden || shape.locked) {
-      return;
-    }
-    if (shape.textDirection === "vertical" || shape.group !== "") {
-      this.callbacks.editText(id);
-      return;
-    }
-    if (this.fabric.getActiveObject() !== this.objects.get(id)) {
-      this.applyClickTarget("single:" + id);
-      this.finishModification();
-    }
-    const object = this.objects.get(id);
-    if (object instanceof Textbox && !object.isEditing) {
-      object.enterEditing(event);
-      object.setCursorByClick(event);
-      this.fabric.requestRenderAll();
-    }
   }
 
   /** 手机上两次轻点同一文本框即可编辑，拖动和捏合会打断双击 */
@@ -2718,7 +2674,7 @@ export class BoardCanvas {
     if (Math.hypot(event.clientX - press.x, event.clientY - press.y) >= CLICK_DISTANCE) {
       return false;
     }
-    const id = this.textBoxAt(event);
+    const id = this.textAt(event);
     if (id === undefined) {
       return false;
     }
@@ -2733,7 +2689,7 @@ export class BoardCanvas {
       this.overlapClick = null;
       this.selectionClick = null;
       // 等 Fabric 处理完松手，再把焦点交给正在编辑的文字
-      queueMicrotask(this.editTextBox.bind(this, id, event));
+      queueMicrotask(this.callbacks.editText.bind(this.callbacks, id));
       return true;
     }
     this.lastTextTap = { id: id, position: position, time: event.timeStamp };
@@ -3531,8 +3487,7 @@ export class BoardCanvas {
     if (window.document.querySelector("dialog[open]") !== null) {
       return true;
     }
-    const active = this.fabric.getActiveObject();
-    return active instanceof Textbox && active.isEditing;
+    return false;
   }
 
   /** 按住空格临时平移，松开后回到原来的绘图工具 */

@@ -239,6 +239,7 @@ async function checkProductivityAndPathText(page: Page): Promise<void> {
   line.height = 0;
   const label = createShape("text", { x: 120, y: 120 });
   label.text = "路径绑定";
+  label.stroke = "#a00020";
   pathBoard.shapes.push(line, label);
   /** 将路径文字测试作品写入本地存储 */
   function writePathBoard(text: string): void {
@@ -253,6 +254,48 @@ async function checkProductivityAndPathText(page: Page): Promise<void> {
   await page.getByRole("button", { name: "文字贴合路径", exact: true }).click();
   const bound = await saved(page);
   expect(bound.shapes[1].textPathId).toBe(line.id);
+  const position = await page.locator(".lower-canvas").evaluate(findPathTextPixel);
+  if (position === null) {
+    throw new Error("画布未显示路径文字");
+  }
+  await page.mouse.dblclick(position.x, position.y);
+  const input = page.locator("#text-value");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("路径绑定");
+  await input.fill("沿路径的文字");
+  await page.getByRole("button", { name: "保存文字", exact: true }).click();
+  const edited = await saved(page);
+  expect(edited.shapes[1].text).toBe("沿路径的文字");
+  expect(edited.shapes[1].textPathId).toBe(line.id);
+}
+
+/** 从画布中找出路径文字的实际笔画位置，避开同位置的载体线 */
+function findPathTextPixel(element: Element): Point | null {
+  if (!(element instanceof HTMLCanvasElement)) {
+    return null;
+  }
+  const context = element.getContext("2d");
+  if (context === null) {
+    return null;
+  }
+  const bounds = element.getBoundingClientRect();
+  const pixels = context.getImageData(0, 0, element.width, element.height).data;
+  for (let index = 0; index < pixels.length; index = index + 4) {
+    const red = pixels[index];
+    const green = pixels[index + 1];
+    const blue = pixels[index + 2];
+    if (red < 150 || green > 20 || blue > 55) {
+      continue;
+    }
+    const pixel = index / 4;
+    const column = pixel % element.width;
+    const row = Math.floor(pixel / element.width);
+    return {
+      x: bounds.x + (column * bounds.width) / element.width,
+      y: bounds.y + (row * bounds.height) / element.height
+    };
+  }
+  return null;
 }
 
 /** 内置图形与自定义组件从左侧分类库插入，保存和删除仍写入作品 */

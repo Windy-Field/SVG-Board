@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createDocument, createShape, GRID_SIZE, MAX_NAME_LENGTH } from "../../src/core/model";
 import { parseDocument } from "../../src/storage/document";
 import { createFlowTemplate } from "../../src/objects/templates";
-import type { BoardDocument, Point, Shape } from "../../src/core/types";
+import type { BoardDocument, Point } from "../../src/core/types";
 import { selectArchive, testArtifact, useDownloadSave } from "./helpers";
 import { constructShape } from "../../src/core/commands";
 
@@ -217,9 +217,9 @@ async function checkTextEditingAndSave(page: Page): Promise<void> {
 
   const position = await screen(page, { x: 285, y: 230 });
   await page.mouse.dblclick(position.x, position.y);
-  const inline = page.locator('textarea[data-fabric="textarea"]');
-  await expect(inline).toBeFocused();
-  await inline.fill("横排已更新");
+  const input = page.locator("#text-value");
+  await expect(input).toBeFocused();
+  await input.fill("横排已更新");
   const horizontalFile = await downloadWithSaveShortcut(page);
   expect(horizontalFile.shapes[0].text).toBe("横排已更新");
 
@@ -229,7 +229,6 @@ async function checkTextEditingAndSave(page: Page): Promise<void> {
   await page.touchscreen.tap(verticalPosition.x, verticalPosition.y);
   await page.touchscreen.tap(verticalPosition.x, verticalPosition.y);
   const dialog = page.locator("#text-dialog");
-  const input = page.locator("#text-value");
   await expect(dialog).toBeVisible();
   await expect(input).toHaveValue("竖排初稿");
   await input.fill("竖排已更新");
@@ -238,40 +237,48 @@ async function checkTextEditingAndSave(page: Page): Promise<void> {
   expect(verticalFile.shapes[2].text).toBe("竖排已更新");
 }
 
-/** 从内置流程图中双击组合里的文字，保存后检查文字仍属于原来的组合 */
-async function checkGroupedTextEditing(page: Page): Promise<void> {
+/** 逐个编辑内置流程图的全部文本框，检查保存后的文字、组合和对象数量 */
+async function checkFlowchartTextEditing(page: Page): Promise<void> {
   await openBoard(page, createDocument());
   await selectArchive(page, MICROPROGRAM_NAME);
   await page.getByRole("button", { name: "适应画布", exact: true }).click();
   const original = await saved(page);
-  const index = original.shapes.findIndex(isAddressText);
-  expect(index).toBeGreaterThanOrEqual(0);
-  const text = original.shapes[index];
-  expect(text.group).not.toBe("");
-  const position = await screen(page, { x: text.x + text.width / 3, y: text.y + text.height / 2 });
-  await page.mouse.click(position.x, position.y);
-  await expect(page.locator("#selection-count")).toHaveText("已选择 2");
-  await page.mouse.dblclick(position.x, position.y, { delay: 80 });
   const dialog = page.getByRole("dialog", { name: "编辑文字" });
   const input = dialog.getByRole("textbox", { name: "文字内容" });
-  await expect(input).toBeFocused();
-  await expect(input).toHaveValue(text.text);
-  await input.fill("微地址生成部件");
-  await dialog.getByRole("button", { name: "保存文字" }).click();
+  const save = dialog.getByRole("button", { name: "保存文字" });
+  const edited = new Map<number, string>();
+  for (let index = 0; index < original.shapes.length; index = index + 1) {
+    const text = original.shapes[index];
+    if (text.kind !== "text") {
+      continue;
+    }
+    const position = await screen(page, {
+      x: text.x + text.width / 3,
+      y: text.y + text.height / 2
+    });
+    await page.mouse.click(position.x, position.y);
+    await page.mouse.dblclick(position.x, position.y);
+    await expect(input, text.text).toBeFocused();
+    await expect(input).toHaveValue(text.text);
+    const replacement = "改" + text.text.slice(1);
+    await input.fill(replacement);
+    await save.click();
+    await expect(dialog).toBeHidden();
+    edited.set(index, replacement);
+  }
+  expect(edited.size).toBeGreaterThan(10);
   const updated = await saved(page);
-  expect(updated.shapes[index].text).toBe("微地址生成部件");
-  expect(updated.shapes[index].group).toBe(text.group);
   expect(updated.shapes.length).toBe(original.shapes.length);
-
-  /** 找到录屏里被双击的流程图文字 */
-  function isAddressText(shape: Shape): boolean {
-    return shape.kind === "text" && shape.text === "微地址形成部件";
+  for (const entry of edited) {
+    const index = entry[0];
+    expect(updated.shapes[index].text).toBe(entry[1]);
+    expect(updated.shapes[index].group).toBe(original.shapes[index].group);
   }
 }
 
-/** 在浏览器中重现流程图组内文字的编辑操作 */
-async function testGroupedTextEditing(): Promise<void> {
-  await runBrowser(checkGroupedTextEditing);
+/** 在浏览器中验证流程图标题、箭头注释和组内文字 */
+async function testFlowchartTextEditing(): Promise<void> {
+  await runBrowser(checkFlowchartTextEditing);
 }
 
 /** 用保存快捷键下载项目，并按项目格式读取下载的文件 */
@@ -838,6 +845,15 @@ async function checkNameLabels(page: Page): Promise<void> {
   expect(moved.shapes[10].x - labeled.shapes[10].x).toBeCloseTo(moved.shapes[3].x - topLine.x, 4);
   await page.reload();
   await expect(page.locator("#object-count")).toHaveText("14 个对象");
+  const attached = moved.shapes[13];
+  const label = await screen(page, { x: attached.x + 6, y: attached.y + attached.height / 2 });
+  await page.mouse.dblclick(label.x, label.y);
+  await expect(page.locator("#text-value")).toHaveValue("D");
+  await page.locator("#text-value").fill("P");
+  await page.getByRole("button", { name: "保存文字", exact: true }).click();
+  const edited = await saved(page);
+  expect(edited.shapes[13].text).toBe("P");
+  expect(edited.shapes[13].relation.sources).toEqual([rightPoint.id]);
 }
 
 /** 使用浏览器验证名称标注工具 */
@@ -1341,10 +1357,10 @@ async function checkShapeLabels(page: Page): Promise<void> {
   rectangle.width = 220;
   rectangle.height = 100;
   rectangle.text = "模块文字";
-  const line = createShape("line", { x: 200, y: 450 });
-  line.width = 300;
-  line.text = "连接文字";
-  document.shapes.push(rectangle, line);
+  const arrow = createShape("arrow", { x: 200, y: 450 });
+  arrow.width = 300;
+  arrow.text = "连接文字";
+  document.shapes.push(rectangle, arrow);
   await openBoard(page, document);
   const label = await screen(page, { x: 310, y: 250 });
   await drag(page, label, { x: label.x + 60, y: label.y - 30 });
@@ -1355,9 +1371,8 @@ async function checkShapeLabels(page: Page): Promise<void> {
   expect(moved.shapes[2].text).toBe("模块文字");
   expect(moved.shapes[2].x).toBeGreaterThan(260);
   const lineLabel = await screen(page, { x: 350, y: 434 });
-  await page.mouse.click(lineLabel.x, lineLabel.y);
-  await expect(page.getByRole("toolbar", { name: "文字配置" })).toBeVisible();
-  await page.getByRole("button", { name: "编辑文字", exact: true }).click();
+  await page.mouse.dblclick(lineLabel.x, lineLabel.y);
+  await expect(page.locator("#text-value")).toHaveValue("连接文字");
   await page.locator("#text-value").fill("改后的连接文字");
   await page.getByRole("button", { name: "保存文字", exact: true }).click();
   const edited = await saved(page);
@@ -2944,7 +2959,7 @@ test("未保存重载时显示浏览器确认，保存后不再拦截", testLeav
 test("多选求交去重并一次撤销批量垂线", testBatchConstruction);
 test("取消文字编辑不拆标签且长标签可保存", testTextCancel);
 test("双击文本框后可用快捷键保存项目文件", testTextEditingAndSave);
-test("双击流程图组合里的文字可直接修改", testGroupedTextEditing);
+test("双击可编辑内置流程图的全部文本框", testFlowchartTextEditing);
 test("PNG 导出显示进度并可在失败后重试", testExportFeedback);
 test("工具图标对齐与纵向文本编辑", testToolbar);
 test("示例连线可拖动且箭头端点吸附网格", testLines);

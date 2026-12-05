@@ -396,12 +396,14 @@ function completeSymmetrySelection(): void {
 
 /** 只读取要编辑的文字，确认保存后才创建独立标签 */
 function editText(id: string): void {
-  if (board.settings.readOnly) {
+  const dialog = getDialog("text-dialog");
+  if (board.settings.readOnly || dialog.open) {
     return;
   }
   const shape = findShape(board.document, id);
   if (
     shape === undefined ||
+    shape.hidden ||
     shape.locked ||
     shape.kind === "function" ||
     shape.kind === "svg-image"
@@ -426,7 +428,7 @@ function editText(id: string): void {
     input.value = text;
   }
   getElement("text-error").textContent = "";
-  getDialog("text-dialog").showModal();
+  dialog.showModal();
 }
 
 /** 有选区时直接标注整批对象，否则进入逐个点击的模式 */
@@ -604,7 +606,6 @@ async function saveLocalProjectFile(): Promise<void> {
   if (writingProject) {
     return;
   }
-  board.finishTextEditing();
   writingProject = true;
   const active = archives.active;
   const project = board.document;
@@ -1595,7 +1596,7 @@ function hasTextDraft(): boolean {
   ) {
     return true;
   }
-  return board.hasTextDraft();
+  return false;
 }
 
 /** 仅在有未保存内容时监听退出，保存成功后解除监听 */
@@ -1637,7 +1638,6 @@ if (archives.find(archives.active) === undefined) {
 archives.seedBuiltins();
 board = new BoardCanvas(getElement("canvas-host"), initial, {
   changed: commit,
-  draftChanged: syncLeaveWarning,
   constructed: notifyConstruction,
   selected: refreshPanels,
   viewChanged: refreshViewport,
