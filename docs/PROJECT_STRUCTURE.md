@@ -88,7 +88,8 @@ SVG-Board/
 | [line-controls.ts](../src/canvas/line-controls.ts)         | 管理线段、箭头和连接线的端点与折点手柄，沿原方向限制构造线伸缩         |
 | [path-controls.ts](../src/canvas/path-controls.ts)         | 统一处理贝塞尔曲线和 SVG 路径节点的锚点吸附、对称控制柄与闭合同步      |
 | [overlap-selection.ts](../src/canvas/overlap-selection.ts) | 记录连续点击位置，用来轮换重叠对象以及在组合整体与内部成员之间切换     |
-| [canvas-feedback.ts](../src/canvas/canvas-feedback.ts)     | 绘制悬停框、框选框、钢笔和多边形预览、锁定标记                         |
+| [canvas-feedback.ts](../src/canvas/canvas-feedback.ts)     | 绘制选中提示、框选和构造预览，以及锁定标记                             |
+| [selection-outline.ts](../src/canvas/selection-outline.ts) | 沿实际图形路径描边，并在几何点外绘制圆环                               |
 | [axes.ts](../src/canvas/axes.ts)                           | 绘制固定原点的数学坐标轴，计算随缩放自适应调整的刻度和比例尺分度       |
 
 ---
@@ -97,20 +98,24 @@ SVG-Board/
 
 拿到用户在画布或面板里的操作后，纯几何关系联动与路径运算都在 `src/geometry/` 中完成。这部分代码不接触浏览器 DOM，既能直接响应界面事件，也能放进单元测试里独立验证。
 
-| 文件                                                           | 职责                                                                     |
-| :------------------------------------------------------------- | :----------------------------------------------------------------------- |
-| [geometry.ts](../src/geometry/geometry.ts)                     | 调度全量动态关系更新，计算中点、交点、平行线、垂线与角平分线             |
-| [construction-tools.ts](../src/geometry/construction-tools.ts) | 判断几何构造工具需要的来源数量和类型，同时支持先选来源和先选工具两种顺序 |
-| [extended-lines.ts](../src/geometry/extended-lines.ts)         | 根据当前可视范围或导出范围裁剪直线和射线的显示端点                       |
-| [outlines.ts](../src/geometry/outlines.ts)                     | 提取矩形、多边形、椭圆与路径的边框点集和直边，供吸附及批量构造使用       |
-| [point-attachment.ts](../src/geometry/point-attachment.ts)     | 计算几何点附着在边框或曲线上的位置，来源变形后同步更新关联点坐标         |
-| [snapping.ts](../src/geometry/snapping.ts)                     | 按交点、端点与顶点、图形边框、坐标轴与网格的顺序寻找吸附位置             |
-| [marquee.ts](../src/geometry/marquee.ts)                       | 判断右键或 Shift 框选矩形是否实际穿过线条、曲线和函数曲线的笔画          |
-| [paths.ts](../src/geometry/paths.ts)                           | 维护路径节点结构，执行节点增删、平滑切换、闭合切换与基础图形转路径       |
-| [path-smoothing.ts](../src/geometry/path-smoothing.ts)         | 对自由画笔笔画做抽稀去噪，并拟合为平滑的三次贝塞尔路径                   |
-| [boolean-ops.ts](../src/geometry/boolean-ops.ts)               | 基于 `@flatten-js/core` 对封闭图形做并集、减去、交集和异或运算           |
-| [shape-transforms.ts](../src/geometry/shape-transforms.ts)     | 处理对称构造、选区翻转、网格阵列与环形阵列                               |
-| [path-layout.ts](../src/geometry/path-layout.ts)               | 计算图形沿路径等距排布与切线转角，生成弯曲路径文字使用的居中路径         |
+| 文件                                                             | 职责                                                                     |
+| :--------------------------------------------------------------- | :----------------------------------------------------------------------- |
+| [geometry.ts](../src/geometry/geometry.ts)                       | 调度全量动态关系更新，计算中点、交点、平行线、垂线与角平分线             |
+| [construction-tools.ts](../src/geometry/construction-tools.ts)   | 判断几何构造工具需要的来源数量和类型，同时支持先选来源和先选工具两种顺序 |
+| [extended-lines.ts](../src/geometry/extended-lines.ts)           | 根据当前可视范围或导出范围裁剪直线和射线的显示端点                       |
+| [outlines.ts](../src/geometry/outlines.ts)                       | 提取矩形、多边形、椭圆与路径的边框点集和直边，供吸附及批量构造使用       |
+| [point-attachment.ts](../src/geometry/point-attachment.ts)       | 计算几何点附着在边框或曲线上的位置，来源变形后同步更新关联点坐标         |
+| [point-construction.ts](../src/geometry/point-construction.ts)   | 根据来源点计算动态线段、射线、向量、圆、中点与垂直平分线                 |
+| [point-motion.ts](../src/geometry/point-motion.ts)               | 按来源轮廓和播放时间计算动点在轮廓上的位置                               |
+| [figure-controls.ts](../src/geometry/figure-controls.ts)         | 为手工绘制的线条、基础图形和多边形准备控制点位置                         |
+| [figures-from-points.ts](../src/geometry/figures-from-points.ts) | 根据控制点更新矩形、椭圆和多边形，并校验坐标范围                         |
+| [snapping.ts](../src/geometry/snapping.ts)                       | 按交点、端点与顶点、图形边框、坐标轴与网格的顺序寻找吸附位置             |
+| [marquee.ts](../src/geometry/marquee.ts)                         | 判断右键或 Shift 框选矩形是否实际穿过线条、曲线和函数曲线的笔画          |
+| [paths.ts](../src/geometry/paths.ts)                             | 维护路径节点结构，执行节点增删、平滑切换、闭合切换与基础图形转路径       |
+| [path-smoothing.ts](../src/geometry/path-smoothing.ts)           | 对自由画笔笔画做抽稀去噪，并拟合为平滑的三次贝塞尔路径                   |
+| [boolean-ops.ts](../src/geometry/boolean-ops.ts)                 | 基于 `@flatten-js/core` 对封闭图形做并集、减去、交集和异或运算           |
+| [shape-transforms.ts](../src/geometry/shape-transforms.ts)       | 处理对称构造、选区翻转、网格阵列与环形阵列                               |
+| [path-layout.ts](../src/geometry/path-layout.ts)                 | 计算图形沿路径等距排布与切线转角，生成弯曲路径文字使用的居中路径         |
 
 ---
 
@@ -134,7 +139,7 @@ SVG-Board/
 | 文件                                              | 职责                                                         |
 | :------------------------------------------------ | :----------------------------------------------------------- |
 | [shapes.ts](../src/objects/shapes.ts)             | 生成正多边形顶点和默认贝塞尔路径，并收紧不规则多边形外框     |
-| [point-labels.ts](../src/objects/point-labels.ts) | 按 A–Z、A1–Z1 规则分配点名，创建并补全几何点旁的独立点名文本 |
+| [point-labels.ts](../src/objects/point-labels.ts) | 创建跟随点或线的名称标注，并迁移旧作品中的点内文字 |
 | [shape-labels.ts](../src/objects/shape-labels.ts) | 把图形与线条上的内嵌文字转为可单独拖动编辑的独立文本对象     |
 | [templates.ts](../src/objects/templates.ts)       | 构建流程图与三角形中线两份可编辑示例项目                     |
 | [symbols.ts](../src/objects/symbols.ts)           | 定义内置图形的分类，负责插入图形和同步组件                   |
@@ -165,6 +170,7 @@ SVG-Board/
 | [replay.ts](../src/ui/replay.ts)                     | 在独立弹窗中逐帧回放最近 80 步撤销历史，支持自动播放与进度拖动      |
 | [motion.ts](../src/ui/motion.ts)                     | 同步右侧检查器开合状态、无障碍属性与对话框退出动画完成后的清理      |
 | [branding.ts](../src/ui/branding.ts)                 | 挂载顶栏钢笔品牌图标并生成页面标签页图标                            |
+| [theme.ts](../src/ui/theme.ts)                       | 恢复和保存界面主题偏好，不改动画板背景                              |
 
 ---
 
