@@ -1718,6 +1718,7 @@ async function checkSaveFailure(page: Page): Promise<void> {
   await selectArchive(page, "课程作业 · 提交流程");
   await expect(title).toHaveValue("尚未保存的作品");
   await expect(page.locator("#message")).toContainText("请导出项目备份");
+  await expect(page.locator("#message")).toHaveCSS("border-left-width", "0px");
   await page.getByRole("button", { name: "新建画板", exact: true }).click();
   await expect(title).toHaveValue("尚未保存的作品");
   /** 恢复正常存储，验证用户可直接重试 */
@@ -1728,6 +1729,7 @@ async function checkSaveFailure(page: Page): Promise<void> {
   await useDownloadSave(page);
   await page.keyboard.press("Control+s");
   await expect(page.locator("#message")).toHaveText("已下载项目文件");
+  await expect(page.locator("#message")).toHaveCSS("border-left-width", "0px");
   await saved(page);
   expect(await page.evaluate(leavingIsBlocked)).toBe(false);
   await selectArchive(page, "尚未保存的作品");
@@ -1983,6 +1985,7 @@ async function checkToastMotion(page: Page): Promise<void> {
   const message = page.locator("#message");
   await page.keyboard.press("Control+c");
   await expect(message).toHaveText("请先选择要复制的对象");
+  await expect(message).toHaveCSS("border-left-width", "0px");
   await page.clock.runFor(1500);
   await page.keyboard.press("Control+v");
   await expect(message).toHaveText("暂无可粘贴的对象");

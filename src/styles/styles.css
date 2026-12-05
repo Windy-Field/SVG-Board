@@ -410,22 +410,14 @@ h2 .lucide {
   z-index: var(--z-toast);
   max-width: min(var(--toast-max-width), calc(100% - var(--space-2xl)));
   padding: var(--space-md) var(--space-lg);
-  background: var(--color-ink);
-  color: var(--color-paper);
+  background: var(--color-tool-rail);
+  color: var(--color-ink);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-lg);
   font-size: var(--text-sm);
   font-weight: 500;
   overflow-wrap: anywhere;
   pointer-events: none;
-}
-
-.message[data-state="error"] {
-  background: var(--color-error);
-}
-
-.message[data-state="success"] {
-  background: var(--color-success);
 }
 
 /* 模态对话框与置顶标题栏 */

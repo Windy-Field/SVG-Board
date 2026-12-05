@@ -122,7 +122,7 @@ function loadInitialDocument(): BoardDocument {
       return parseDocument(saved);
     }
   } catch (error) {
-    notify("无法恢复作品：" + errorMessage(error), "error");
+    notify("无法恢复作品：" + errorMessage(error));
   }
   return createDocument();
 }
@@ -165,7 +165,7 @@ function saveLocal(): boolean {
     needsSave = true;
     syncLeaveWarning();
     getElement("save-status").textContent = "保存失败";
-    notify("保存失败，请导出项目备份", "error");
+    notify("保存失败，请导出项目备份");
     return false;
   }
 }
@@ -387,7 +387,7 @@ function completeSymmetrySelection(): void {
     commit();
     notify("已生成 " + board.selectedIds.length + " 个对称对象");
   } catch (error) {
-    notify(errorMessage(error), "error");
+    notify(errorMessage(error));
   }
 }
 
@@ -478,7 +478,7 @@ function handleTextSubmit(event: SubmitEvent): void {
   dialog.close();
   board.render();
   commit();
-  notify("已更新文字", "success");
+  notify("已更新文字");
 }
 
 /** 从文件选择器读取作品，失败时保持当前画板不变 */
@@ -498,12 +498,12 @@ async function handleFileChange(): Promise<void> {
       replaceDocument(document);
     }
     if (document.shapes.length === 1 && document.shapes[0].kind === "svg-image") {
-      notify("已作为整图导入 SVG", "success");
+      notify("已作为整图导入 SVG");
       return;
     }
-    notify("已打开「" + document.name + "」", "success");
+    notify("已打开「" + document.name + "」");
   } catch (error) {
-    notify("打开失败：" + errorMessage(error), "error");
+    notify("打开失败：" + errorMessage(error));
   } finally {
     input.value = "";
   }
@@ -530,14 +530,14 @@ async function openLocalProject(): Promise<void> {
     if (!file.name.toLowerCase().endsWith(".svg")) {
       localProjectFiles.set(archives.active, handle);
     }
-    notify("已打开「" + project.name + "」", "success");
+    notify("已打开「" + project.name + "」");
   } catch (error) {
     if (error instanceof DOMException && error.name === "SecurityError") {
       getInput("file-input").click();
       return;
     }
     if (!cancelledFilePicker(error)) {
-      notify("打开失败：" + errorMessage(error), "error");
+      notify("打开失败：" + errorMessage(error));
     }
   }
 }
@@ -582,16 +582,16 @@ async function saveLocalProjectFile(): Promise<void> {
       if (archives.find(active) !== undefined) {
         localProjectFiles.set(active, handle);
       }
-      notify("已保存到本地文件", "success");
+      notify("已保存到本地文件");
     } else {
-      notify("已下载项目文件", "success");
+      notify("已下载项目文件");
     }
     if (board.document === project) {
       saveLocal();
     }
   } catch (error) {
     if (!cancelledFilePicker(error)) {
-      notify("文件保存失败：" + errorMessage(error), "error");
+      notify("文件保存失败：" + errorMessage(error));
     }
   } finally {
     writingProject = false;
@@ -706,9 +706,9 @@ async function handleClick(event: MouseEvent): Promise<void> {
       }
       board.render();
       commit();
-      notify("已插入组件", "success");
+      notify("已插入组件");
     } catch (error) {
-      notify(errorMessage(error), "error");
+      notify(errorMessage(error));
     }
     return;
   }
@@ -732,9 +732,9 @@ async function handleClick(event: MouseEvent): Promise<void> {
       }
       board.render();
       commit();
-      notify("已插入组件", "success");
+      notify("已插入组件");
     } catch (error) {
-      notify(errorMessage(error), "error");
+      notify(errorMessage(error));
     }
     return;
   }
@@ -786,7 +786,7 @@ async function handleClick(event: MouseEvent): Promise<void> {
   try {
     await executeAction(button.getAttribute("data-action") || "");
   } catch (error) {
-    notify(errorMessage(error), "error");
+    notify(errorMessage(error));
   }
 }
 
@@ -803,7 +803,7 @@ async function executeAction(action: string): Promise<void> {
     showDocument(archives.create(createDocument(), new Set(localProjectFiles.keys())));
     history.reset(board.document);
     commit();
-    notify("已打开空白画板", "success");
+    notify("已打开空白画板");
   } else if (action === "open") {
     await openLocalProject();
   } else if (action === "save") {
@@ -829,7 +829,7 @@ async function executeAction(action: string): Promise<void> {
       scheduleSave();
     }
     refreshPanels();
-    notify("已删除存档", "success");
+    notify("已删除存档");
   } else if (action === "readonly") {
     if (!board.settings.readOnly && !saveBeforeLeaving()) {
       return;
@@ -924,7 +924,7 @@ async function executeAction(action: string): Promise<void> {
     board.setDocument(board.document);
     board.fit(true);
     commit();
-    notify("已添加页面", "success");
+    notify("已添加页面");
   } else if (action === "tab-objects" || action === "tab-properties") {
     const objects = action === "tab-objects";
     getElement("description-panel").hidden = true;
@@ -951,7 +951,7 @@ async function executeAction(action: string): Promise<void> {
     await handleExportAction(action, board.document);
   } else if (action === "copy-svg-selection") {
     await copyTextToClipboard(createCleanSvg(board.document, board.selectedIds));
-    notify("已复制 SVG 源码", "success");
+    notify("已复制 SVG 源码");
   } else if (action === "apply-svg-source") {
     await applySvgSourceFromInspector();
   } else {
@@ -973,7 +973,7 @@ function moveArchiveItem(button: HTMLButtonElement): void {
       renderArchiveOrder(archives.items, id, direction);
     }
   } catch {
-    notify("存档排序保存失败", "error");
+    notify("存档排序保存失败");
   }
 }
 
@@ -1024,7 +1024,7 @@ async function applySvgSourceFromInspector(): Promise<void> {
   }
   board.render();
   commit();
-  notify("已从 SVG 源码更新画板", "success");
+  notify("已从 SVG 源码更新画板");
 }
 
 /** 从构造按钮名称得到支持的关系类型，不把任意字符串当作类型 */
@@ -1307,7 +1307,7 @@ function updateProperty(control: HTMLInputElement | HTMLSelectElement): void {
       }
     }
   } catch (error) {
-    notify("无法更新属性：" + errorMessage(error), "error");
+    notify("无法更新属性：" + errorMessage(error));
     refreshPanels();
   }
 }
@@ -1489,7 +1489,7 @@ async function handleKeyDown(event: KeyboardEvent): Promise<void> {
     try {
       await executeAction(action);
     } catch (error) {
-      notify(errorMessage(error), "error");
+      notify(errorMessage(error));
     }
   }
 }
@@ -1612,7 +1612,7 @@ function handleSymbolSave(event: SubmitEvent): void {
     getDialog("symbol-dialog").close();
     board.render();
     commit();
-    notify("已保存组件「" + name + "」", "success");
+    notify("已保存组件「" + name + "」");
   } catch (error) {
     const status = getElement("symbol-error");
     status.textContent = errorMessage(error);
@@ -1644,9 +1644,9 @@ async function handleSymbolImport(): Promise<void> {
     }
     saveSelectionAsSymbol(current, shapes, imported.name, false);
     commit();
-    notify("已导入组件「" + imported.name + "」", "success");
+    notify("已导入组件「" + imported.name + "」");
   } catch (error) {
-    notify("组件导入失败：" + errorMessage(error), "error");
+    notify("组件导入失败：" + errorMessage(error));
   }
 }
 
@@ -1663,7 +1663,7 @@ async function addMicroprogramArchive(): Promise<void> {
       renderArchives();
     }
   } catch (error) {
-    notify("无法添加流程图存档：" + errorMessage(error), "error");
+    notify("无法添加流程图存档：" + errorMessage(error));
   }
 }
 
@@ -1697,7 +1697,7 @@ async function handleSvgPaste(event: ClipboardEvent): Promise<void> {
     const center = { x: view.x + view.width / 2, y: view.y + view.height / 2 };
     const imported = await parseSvgSnippetToShapes(text, center);
     if (board.document.shapes.length + imported.length > MAX_SHAPES) {
-      notify("粘贴后对象数量超过上限", "error");
+      notify("粘贴后对象数量超过上限");
       return;
     }
     const createdIds: string[] = [];
@@ -1709,9 +1709,9 @@ async function handleSvgPaste(event: ClipboardEvent): Promise<void> {
     board.selectedIds = createdIds;
     board.render();
     commit();
-    notify("已粘贴 " + imported.length + " 个 SVG 对象", "success");
+    notify("已粘贴 " + imported.length + " 个 SVG 对象");
   } catch (error) {
-    notify("粘贴 SVG 失败：" + errorMessage(error), "error");
+    notify("粘贴 SVG 失败：" + errorMessage(error));
   }
 }
 
@@ -1820,9 +1820,9 @@ function switchArchive(id: string): void {
   }
   try {
     openArchive(id);
-    notify("已切换到「" + board.document.name + "」", "success");
+    notify("已切换到「" + board.document.name + "」");
   } catch (error) {
-    notify("切换失败：" + errorMessage(error), "error");
+    notify("切换失败：" + errorMessage(error));
   }
 }
 
@@ -1907,10 +1907,10 @@ function handleArraySubmit(event: SubmitEvent): void {
       board.selectedIds = createdIds;
       board.render();
       commit();
-      notify("已生成 " + createdIds.length + " 个阵列对象", "success");
+      notify("已生成 " + createdIds.length + " 个阵列对象");
     }
   } catch (error) {
-    notify(errorMessage(error), "error");
+    notify(errorMessage(error));
   }
 }
 

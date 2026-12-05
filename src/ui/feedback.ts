@@ -5,12 +5,11 @@ import type { ConstructionResult } from "../core/construction-batch";
 const MESSAGE_DURATION = 2000;
 let messageTimer = 0;
 
-/** 显示最新操作结果，状态颜色只作为文字的补充 */
-export function notify(message: string, state: "info" | "success" | "error" = "info"): void {
+/** 显示最新操作提示，并重新开始计时 */
+export function notify(message: string): void {
   const element = getElement("message");
   const trimmed = message.trim();
   element.textContent = trimmed.replace(/[，。；：、！？,.!?:;]+$/g, "");
-  element.dataset.state = state;
   element.classList.remove("message-hidden");
   window.clearTimeout(messageTimer);
   messageTimer = window.setTimeout(hideMessage, MESSAGE_DURATION);
