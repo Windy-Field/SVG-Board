@@ -766,15 +766,46 @@ async function checkDrawingSizes(page: Page): Promise<void> {
   await radius.press("Tab");
   const rectangle = await saved(page);
   expect(rectangle.shapes[2].cornerRadius).toBe(24);
-  await page.getByRole("button", { name: "文字", exact: true }).click();
-  await drag(page, await screen(page, { x: 500, y: 400 }), await screen(page, { x: 730, y: 460 }));
-  await page.locator("#text-value").fill("自由尺寸");
-  await page.getByRole("button", { name: "保存文字", exact: true }).click();
-  const text = await saved(page);
-  expect(text.shapes[3].width).toBeCloseTo(230, 2);
-  expect(text.shapes[3].fontSize).toBeGreaterThan(40);
+
+  const snap = page.getByRole("button", { name: "自动吸附", exact: true });
+  await snap.click();
+  await expect(snap).toHaveAttribute("aria-pressed", "true");
+  await checkFreeTextBox(page, "横向文本框", { x: 507, y: 397 }, 3);
+  await checkFreeTextBox(page, "纵向文本框", { x: 787, y: 557 }, 4);
 }
-\n/** 从存档打开 README 示例，验证图形可编辑且完整居中后再截图 */
+
+/** 打开吸附后，检查文本框按指针位置绘制、定宽和拖动 */
+async function checkFreeTextBox(
+  page: Page,
+  tool: string,
+  origin: Point,
+  index: number
+): Promise<void> {
+  await mode(page, "text", tool);
+  const start = await screen(page, origin);
+  const end = await screen(page, { x: origin.x + 107, y: origin.y + 63 });
+  await drag(page, start, end);
+  const input = page.locator("#text-value");
+  await expect(input).toBeVisible();
+  await input.fill("文字");
+  await page.getByRole("button", { name: "保存文字", exact: true }).click();
+  const created = await saved(page);
+  const text = created.shapes[index];
+  expect(Math.abs(text.x - origin.x)).toBeLessThan(1.5);
+  expect(Math.abs(text.y - origin.y)).toBeLessThan(1.5);
+  expect(Math.abs(text.width - 107)).toBeLessThan(2);
+
+  await page.getByRole("button", { name: "选择", exact: true }).click();
+  const center = { x: text.x + text.width / 2, y: text.y + text.height / 2 };
+  const from = await screen(page, center);
+  const to = await screen(page, { x: center.x + 33, y: center.y + 29 });
+  await drag(page, from, to);
+  const moved = await saved(page);
+  expect(Math.abs(moved.shapes[index].x - text.x - 33)).toBeLessThan(2);
+  expect(Math.abs(moved.shapes[index].y - text.y - 29)).toBeLessThan(2);
+}
+
+/** 从存档打开 README 示例，验证图形可编辑且完整居中后再截图 */
 async function checkWorkspaceScreenshot(page: Page): Promise<void> {
   await page.setViewportSize(WORKSPACE_SCREENSHOT_SIZE);
   await openBoard(page, createDocument());

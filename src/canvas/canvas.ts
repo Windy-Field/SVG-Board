@@ -1078,7 +1078,7 @@ export class BoardCanvas {
     this.fabric.renderAll();
   }
 
-  /** 拖动时按对象类型吸附，按住 Alt 可暂时跳过自由点吸附 */
+  /** 拖动时按对象类型吸附，文本框和包含文本框的选区自由移动 */
   private handleMoving(event: { target: FabricObject; e: TPointerEvent }): void {
     const center = event.target.getCenterPoint();
     const id = this.ids.get(event.target);
@@ -1089,7 +1089,7 @@ export class BoardCanvas {
       return;
     }
     const free = shape !== undefined && shape.kind === "point" && this.freePoint(event.e);
-    if (this.settings.snap && !free) {
+    if (this.settings.snap && !free && this.canSnapMovingObject(event.target)) {
       let position = {
         x: Math.round(center.x / GRID_SIZE) * GRID_SIZE,
         y: Math.round(center.y / GRID_SIZE) * GRID_SIZE
@@ -1102,6 +1102,21 @@ export class BoardCanvas {
       event.target.setCoords();
     }
     this.handleTransforming();
+  }
+
+  /** 选区里有文本框时整组自由移动，保留各对象之间的距离 */
+  private canSnapMovingObject(object: FabricObject): boolean {
+    if (object instanceof Textbox) {
+      return false;
+    }
+    if (object instanceof ActiveSelection) {
+      for (const member of object.getObjects()) {
+        if (member instanceof Textbox) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   /** 完成变换后恢复统一尺寸表示，只记录一次操作历史 */
@@ -1329,9 +1344,12 @@ export class BoardCanvas {
     this.fabric.renderAll();
   }
 
-  /** 获取绘图指针位置，并按设置吸附 */
+  /** 获取绘图指针的位置，文本框的起点和尺寸直接使用画布坐标 */
   private getPosition(event: TPointerEvent): BoardPoint {
     const position = this.fabric.getScenePoint(event);
+    if (this.tool === "text" || this.tool === "vertical-text") {
+      return position;
+    }
     return this.snapPoint(position, "");
   }
 
