@@ -11,8 +11,8 @@
   --brand-badge-size-mobile: 30px;
   /* 桌面端文档标题输入框宽度 */
   --heading-input-width: 260px;
-  /* 平板端文档标题输入框宽度 */
-  --heading-input-width-tablet: 184px;
+  /* 手机顶栏图标按钮宽度 */
+  --header-button-mobile: 28px;
   /* 统一自定义细滚动条宽度 */
   --scrollbar-size: 8px;
   /* 对话框最大宽度 */
@@ -152,32 +152,21 @@ svg.lucide {
   display: flex;
   align-items: center;
   height: var(--topbar-height);
-  gap: var(--space-lg);
-  padding: 0 var(--space-xl);
-  background: var(--color-paper);
+  gap: var(--space-md);
+  padding: 0 var(--space-lg);
+  background: var(--color-topbar);
   isolation: isolate;
   border-bottom: 1px solid var(--color-rule);
-  box-shadow: var(--shadow-topbar);
   min-width: 0;
   overflow: clip;
 }
 
-.topbar::before {
-  content: "";
-  position: absolute;
-  inset: -70% -10%;
-  z-index: var(--z-ambient);
-  pointer-events: none;
-  will-change: transform;
-  background:
-    radial-gradient(ellipse 34% 90% at 14% 35%, var(--color-ambient-primary), transparent 70%),
-    radial-gradient(ellipse 30% 80% at 54% 22%, var(--color-ambient-secondary), transparent 72%);
-  animation: ambient-drift var(--motion-ambient) var(--ease-ambient) infinite alternate;
-}
-
-.topbar > * {
-  position: relative;
-  z-index: 1;
+.header-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  flex: 1;
+  min-width: 0;
 }
 
 .brand {
@@ -193,9 +182,8 @@ svg.lucide {
   display: grid;
   place-items: center;
   border-radius: var(--radius-control);
-  background: var(--color-brand-gradient);
-  color: var(--color-accent-ink);
-  box-shadow: var(--shadow-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
   flex-shrink: 0;
 }
 
@@ -208,7 +196,7 @@ svg.lucide {
 h1 {
   margin: 0;
   font: 700 var(--text-title) var(--font-display);
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
 }
 
 h1 span {
@@ -221,6 +209,7 @@ h1 span {
   flex: 1;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   min-width: 0;
   border-left: 1px solid var(--color-rule);
   padding-left: var(--space-lg);
@@ -229,7 +218,7 @@ h1 span {
 .document-heading input {
   width: 100%;
   max-width: var(--heading-input-width);
-  min-width: 80px;
+  min-width: 0;
   height: var(--control-height);
   padding: 0 var(--space-sm);
   margin-left: calc(var(--space-sm) * -1);
@@ -237,6 +226,7 @@ h1 span {
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   font-weight: 600;
+  text-align: left;
   transition:
     background-color var(--motion-control) ease,
     border-color var(--motion-control) ease;
@@ -252,7 +242,8 @@ h1 span {
   border-color: var(--color-accent);
 }
 
-.header-workspace {
+.header-workspace,
+.file-actions {
   display: flex;
   align-items: center;
   gap: var(--compact-gap);
@@ -260,11 +251,12 @@ h1 span {
   flex-shrink: 0;
 }
 
-.file-actions {
-  margin-left: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--compact-gap);
+.header-workspace {
+  padding-left: var(--space-md);
+  border-left: 1px solid var(--color-rule);
+}
+
+.header-export {
   flex-shrink: 0;
 }
 
@@ -288,15 +280,14 @@ h1 span {
   gap: var(--control-gap);
   min-height: var(--control-height-lg);
   padding: 0 var(--space-lg);
-  background-color: var(--color-accent);
+  background-color: var(--color-primary);
   color: var(--color-accent-ink);
-  border-color: var(--color-accent);
+  border-color: var(--color-primary);
   font-weight: 600;
-  box-shadow: var(--shadow-accent);
 }
 
 .primary-button:active:not(:disabled) {
-  background-color: var(--color-focus);
+  background-color: var(--color-primary-hover);
   color: var(--color-accent-ink);
 }
 
@@ -312,7 +303,7 @@ h1 span {
 .danger-button {
   background: var(--color-danger);
   border-color: var(--color-danger);
-  color: var(--color-paper);
+  color: var(--color-accent-ink);
   font-weight: 600;
   box-shadow: var(--shadow-xs);
 }
@@ -618,8 +609,8 @@ dialog textarea:focus {
   }
 
   .primary-button:hover:not(:disabled) {
-    background-color: var(--color-focus);
-    border-color: var(--color-focus);
+    background-color: var(--color-primary-hover);
+    border-color: var(--color-primary-hover);
     color: var(--color-accent-ink);
   }
 
@@ -651,12 +642,12 @@ dialog textarea:focus {
 }
 
 /* 平板与中等视口标题栏和状态栏自适应 */
-@media (max-width: 60rem) {
+@media (max-width: 66rem) {
   .topbar {
     height: auto;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-rows: 54px 52px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-auto-rows: var(--topbar-row-tablet);
     gap: 0 var(--space-md);
     padding: 0 var(--space-md);
   }
@@ -669,21 +660,9 @@ dialog textarea:focus {
     padding-left: var(--space-md);
   }
 
-  .document-heading input {
-    max-width: var(--heading-input-width-tablet);
-  }
-
   .header-workspace {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-content: flex-end;
-    border-top: 1px solid var(--color-rule-soft);
-    padding-top: 2px;
-  }
-
-  .file-actions {
-    grid-column: 3;
-    grid-row: 1;
+    padding-left: 0;
+    border-left: 0;
   }
 
   .board-size {
@@ -695,13 +674,26 @@ dialog textarea:focus {
 @media (max-width: 45rem) {
   .topbar {
     height: auto;
-    grid-template-rows: 50px 48px;
+    grid-auto-rows: var(--topbar-row-mobile);
     gap: 0 var(--space-xs);
     padding: 0 var(--space-sm);
   }
 
-  .brand h1 {
-    display: none;
+  .header-identity,
+  .file-actions {
+    grid-column: 1 / -1;
+  }
+
+  .file-actions {
+    border-block: 1px solid var(--color-rule-soft);
+  }
+
+  .file-actions .archive-picker {
+    flex: 1;
+  }
+
+  .file-actions #archive-select {
+    width: 100%;
   }
 
   .brand-symbol {
@@ -728,13 +720,9 @@ dialog textarea:focus {
     margin-left: 0;
   }
 
-  .file-actions {
-    gap: 2px;
-  }
-
   .file-actions .icon-button,
   .header-workspace .icon-button {
-    width: 28px;
+    width: var(--header-button-mobile);
   }
 
   .primary-button {
@@ -742,12 +730,9 @@ dialog textarea:focus {
     padding: 0 var(--space-sm);
   }
 
-  .file-actions .primary-button span {
-    display: none;
-  }
-
+  .file-actions,
   .header-workspace {
-    gap: 2px;
+    gap: var(--space-2xs);
   }
 
   .object-status,

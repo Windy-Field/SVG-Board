@@ -1,4 +1,4 @@
-/* 控件微交互、面板进退场过渡与轻量环境背景动效，所有位移变量集中在开头维护 */
+/* 控件和面板的过渡效果，位移统一在这里设置 */
 :root {
   /* 检查器收起时的水平滑出位移 */
   --panel-offset: 12px;
@@ -6,9 +6,6 @@
   --dialog-offset: 8px;
   /* 底部提示条隐藏时的垂直位移 */
   --message-offset: 8px;
-  /* 环境光斑缓慢漂移的最大位移 */
-  --ambient-shift-x: 24px;
-  --ambient-shift-y: 8px;
 }
 
 /* 按钮与下拉选择框统一过渡视觉色值与柔和阴影，避免改变文字尺寸或可点范围 */
@@ -19,16 +16,6 @@ select {
     border-color var(--motion-control) ease,
     color var(--motion-control) ease,
     box-shadow var(--motion-control) ease;
-}
-
-/* 顶部环境光晕仅做合成层位移动画，避免透明度与缩放重绘导致控件闪烁 */
-@keyframes ambient-drift {
-  0% {
-    transform: translate3d(0, 0, 0);
-  }
-  100% {
-    transform: translate3d(var(--ambient-shift-x), var(--ambient-shift-y), 0);
-  }
 }
 
 /* 状态栏在线指示点温和呼吸动画 */
@@ -198,7 +185,6 @@ dialog:not([open])::backdrop {
     --menu-offset: 0 0;
   }
 
-  .topbar::before,
   .status-dot {
     animation: none;
   }

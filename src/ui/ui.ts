@@ -25,6 +25,7 @@ import {
   Undo2,
   Ungroup,
   X,
+  SunMoon,
   createIcons
 } from "lucide";
 import { Equal, GitCommitHorizontal, TextCursorInput, LockKeyhole } from "lucide";
@@ -198,6 +199,7 @@ export function refreshIcons(): void {
       Undo2: Undo2,
       Ungroup: Ungroup,
       X: X,
+      SunMoon: SunMoon,
       Equal: Equal,
       GitCommitHorizontal: GitCommitHorizontal,
       TextCursorInput: TextCursorInput,
@@ -320,22 +322,38 @@ export function mountInterface(): void {
   }
   app.innerHTML = `
     <header class="topbar">
-      <div class="brand"><span class="brand-symbol">${icon("pen-tool")}</span><h1>SVG<span>Board</span></h1></div>
-      <div class="document-heading"><input id="document-name" aria-label="作品名称" maxlength="${MAX_NAME_LENGTH}" /><span id="save-status" role="status"></span></div>
-      <div class="header-workspace"><div class="archive-picker"><button type="button" id="archive-select" role="combobox" aria-label="画图存档" aria-haspopup="listbox" aria-expanded="false" aria-controls="archive-options" popovertarget="archive-options"><span id="archive-label"></span>${icon("chevron-down")}</button></div><button type="button" class="icon-button" id="readonly-button" data-action="readonly" aria-label="只读模式" title="只读模式" aria-pressed="false">${icon("lock-keyhole")}</button><button type="button" class="icon-button" id="snap-button" data-action="snap" aria-label="自动吸附" title="自动吸附" aria-pressed="true">${icon("magnet")}</button><button type="button" class="icon-button" id="grid-button" data-action="grid" aria-label="显示网格" title="显示网格" aria-pressed="true">${icon("grid-3x3")}</button>${commandButton("undo", "撤销", "undo-2")}${commandButton("redo", "重做", "redo-2")}</div>
-      <div class="file-actions">
+      <div class="header-identity">
+        <div class="brand"><span class="brand-symbol">${icon("pen-tool")}</span><h1>SVG<span>Board</span></h1></div>
+        <div class="document-heading"><input id="document-name" aria-label="作品名称" maxlength="${MAX_NAME_LENGTH}" /><span id="save-status" role="status"></span></div>
+      </div>
+      <div class="file-actions" role="group" aria-label="文件操作">
+        <div class="archive-picker">
+          <button type="button" id="archive-select" role="combobox" aria-label="画图存档" aria-haspopup="listbox" aria-expanded="false" aria-controls="archive-options" popovertarget="archive-options">
+            <span id="archive-label"></span>${icon("chevron-down")}
+          </button>
+        </div>
         ${commandButton("open-archive-order", "存档排序", "list-ordered")}
         ${commandButton("new", "新建画板", "plus")}
         ${commandButton("open", "打开作品", "folder-open")}
         ${commandButton("save", "保存项目", "save")}
         ${commandButton("delete-archive", "删除当前存档", "trash-2")}
-        <button type="button" class="primary-button" data-action="export" aria-label="导出" title="导出">${icon("download")}<span>导出</span></button>
       </div>
+      <div class="header-workspace" role="group" aria-label="编辑与视图">
+        ${commandButton("undo", "撤销", "undo-2")}
+        ${commandButton("redo", "重做", "redo-2")}
+        <button type="button" class="icon-button" id="readonly-button" data-action="readonly" aria-label="只读模式" title="只读模式" aria-pressed="false">${icon("lock-keyhole")}</button>
+        <button type="button" class="icon-button" id="snap-button" data-action="snap" aria-label="自动吸附" title="自动吸附" aria-pressed="true">${icon("magnet")}</button>
+        <button type="button" class="icon-button" id="grid-button" data-action="grid" aria-label="显示网格" title="显示网格" aria-pressed="true">${icon("grid-3x3")}</button>
+        <button type="button" class="icon-button" id="axes-button" data-action="axes" aria-label="显示坐标轴" title="显示坐标轴" aria-pressed="true">${icon("axis-3d")}</button>
+        <button type="button" class="icon-button" id="theme-button" data-action="toggle-theme" aria-label="切换深色模式" title="切换深色模式" aria-pressed="true">${icon("sun-moon")}</button>
+      </div>
+      <button type="button" class="primary-button header-export" data-action="export" aria-label="导出" title="导出">${icon("download")}<span>导出</span></button>
     </header>
     <main class="workspace">
       <nav class="tools" aria-label="绘图工具">${toolButtons}<div class="tool-divider"></div><div class="geometry-tools" role="group" aria-label="几何构造">${constructionButtons}</div><div class="tool-divider"></div><button type="button" id="component-picker-button" class="tool-button" popovertarget="component-picker" aria-controls="component-picker" aria-expanded="false" aria-label="组件库" title="组件库">${icon("shapes")}<span class="tool-more" aria-hidden="true"></span></button><div class="tool-divider"></div><label class="toolbar-color" title="新图形描边颜色"><input id="tool-stroke" type="color" value="${DEFAULT_STROKE}" aria-label="新图形描边颜色" /></label></nav>
       <section id="canvas-host" class="canvas-host" aria-label="画布工作区">
         <span class="canvas-label">无限画布</span>
+        <div id="canvas-scale" class="canvas-scale" aria-label="坐标轴比例尺"></div>
         <button type="button" id="page-picker-button" class="page-picker-button" popovertarget="page-picker" aria-controls="page-picker" title="页面管理"><span id="page-picker-label">第 1 / 1 页</span>${icon("chevron-down")}</button>
       </section>
       <button type="button" class="icon-button inspector-toggle" id="inspector-button" data-action="toggle-inspector" aria-label="说明" title="说明" aria-pressed="true" aria-expanded="true" aria-controls="inspector">${icon("book-open")}</button>

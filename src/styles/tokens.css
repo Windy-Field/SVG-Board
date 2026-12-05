@@ -1,63 +1,65 @@
 /* 全局设计参数集中在文件开头维护，界面布局、间距、配色与动效统一从这里读取 */
 :root {
-  /* 色彩体系：主面板与纸面纯白底色 */
-  --color-paper: oklch(99.5% 0.002 250);
-  /* 次级卡片、预览框与微弱衬底的浅灰蓝表面色 */
-  --color-surface-subtle: oklch(97.2% 0.005 250);
-  /* 置顶标题栏与浮动毛玻璃控件的半透明纸面底色 */
-  --color-surface-glass: oklch(99.2% 0.003 250 / 0.86);
-  /* 工作区与画室底色 */
-  --color-workspace: oklch(95.8% 0.007 252);
+  color-scheme: light;
+  /* 应用界面默认用浅色，网格根据作品背景选择深浅 */
+  --color-paper: #ffffff;
+  --color-drawing-paper: #ffffff;
+  /* 纸面上的信息标记使用浅底深字，与深色编辑控件区分 */
+  --color-drawing-note: #fffffff2;
+  --color-drawing-rule: #c6c6c2;
+  --color-drawing-ink: #505350;
+  --color-topbar: #fcfcfb;
+  --color-tool-rail: #f7f8f6;
+  --color-surface-subtle: #f8f9f7;
+  --color-field: #ffffff;
+  --color-surface-glass: #fcfcfbf2;
+  --color-workspace: #eef0ed;
+  --color-grid-point: #7889a2;
+  --color-grid-point-light: #bac8dc;
   /* 普通按钮悬停时的反馈底色 */
-  --color-hover: oklch(94.2% 0.01 254);
+  --color-hover: #eef1ed;
   /* 普通按钮按下时的反馈底色 */
-  --color-active: oklch(91.5% 0.015 256);
+  --color-active: #e2e7e1;
   /* 面板分割线与常规边框色 */
-  --color-rule: oklch(89.2% 0.01 252);
+  --color-rule: #d7dcd5;
   /* 区块内部次级分割线与弱边框色 */
-  --color-rule-soft: oklch(93% 0.007 252);
+  --color-rule-soft: #e8ebe6;
   /* 输入框与选择控件静态边框色 */
-  --color-input-rule: oklch(78% 0.014 252);
+  --color-input-rule: #b4bab2;
   /* 输入框悬停时的强调边框色 */
-  --color-input-hover: oklch(64% 0.028 258);
+  --color-input-hover: #777e75;
   /* 正文与主要图标颜色 */
-  --color-ink: oklch(23% 0.018 255);
+  --color-ink: #242925;
   /* 次级标题与辅助标签颜色 */
-  --color-ink-secondary: oklch(37% 0.018 254);
+  --color-ink-secondary: #444b45;
   /* 提示文本、单位与状态信息颜色 */
-  --color-muted: oklch(50% 0.016 254);
+  --color-muted: #5b645c;
   /* 主按钮、选区与当前工具品牌强调色 */
-  --color-accent: oklch(51% 0.21 262);
+  --color-accent: #245da4;
+  --color-primary: #245da4;
+  --color-primary-hover: #19477f;
   /* 主按钮内的亮白文字色 */
-  --color-accent-ink: oklch(99.5% 0.002 250);
+  --color-accent-ink: #ffffff;
   /* 浅色品牌底纹与徽章衬底色 */
-  --color-accent-soft: oklch(95.5% 0.025 262);
+  --color-accent-soft: #e7effa;
   /* 已选按钮与对象列表选中行底色 */
-  --color-selected: oklch(94.2% 0.032 262);
+  --color-selected: #e9f1fb;
   /* 键盘焦点轮廓与主按钮悬停深色 */
-  --color-focus: oklch(44% 0.21 262);
-  /* 品牌按钮与徽章的渐变填充 */
-  --color-brand-gradient: linear-gradient(135deg, oklch(56% 0.2 260) 0%, oklch(46% 0.22 272) 100%);
-  /* 环境装饰主光晕色（低饱和靛蓝） */
-  --color-ambient-primary: oklch(65% 0.16 260 / 0.14);
-  /* 环境装饰次光晕色（柔和青碧） */
-  --color-ambient-secondary: oklch(72% 0.12 215 / 0.11);
-  /* 环境装饰暖色光晕（极淡琥珀） */
-  --color-ambient-warm: oklch(80% 0.11 70 / 0.09);
+  --color-focus: #174e91;
   /* 正常保存状态的绿色标识 */
-  --color-success: oklch(47% 0.13 158);
+  --color-success: #26744e;
   /* 状态栏呼吸圆点外围柔和光晕 */
-  --color-success-glow: oklch(55% 0.16 158 / 0.28);
+  --color-success-glow: oklch(58% 0.13 158 / 0.2);
   /* 错误提示文字与边框颜色 */
-  --color-error: oklch(49% 0.19 25);
+  --color-error: #a3342a;
   /* 危险操作按钮主色 */
   --color-danger: #b42318;
   /* 确认删除按钮悬停深色 */
-  --color-danger-hover: #912018;
+  --color-danger-hover: #861b12;
   /* 删除图标悬停时的浅红底色 */
-  --color-danger-subtle: #fff0ee;
+  --color-danger-subtle: #fae5e2;
   /* 对话框遮罩颜色 */
-  --color-backdrop: oklch(18% 0.018 255 / 0.34);
+  --color-backdrop: oklch(18% 0.018 255 / 0.28);
 
   /* 字体与字号阶梯 */
   --font-body: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
@@ -71,6 +73,8 @@
   --text-md: 15px;
   /* 区块与面板二级标题字号，单位为像素 */
   --text-lg: 17px;
+  /* 桌面属性栏页签字号，窄屏沿用通常的控件字号 */
+  --text-inspector-tab: 18px;
   /* 顶栏品牌主标题字号，单位为像素 */
   --text-title: 21px;
 
@@ -94,10 +98,10 @@
   --dialog-gap: var(--space-xl);
 
   /* 主布局区域尺寸，单位为像素 */
-  --topbar-height: 64px;
-  --topbar-height-tablet: 108px;
-  --topbar-height-mobile: 100px;
-  --statusbar-height: 38px;
+  --topbar-height: 54px;
+  --topbar-row-tablet: 48px;
+  --topbar-row-mobile: 44px;
+  --statusbar-height: 34px;
   --statusbar-height-mobile: 52px;
   --rail-width: 72px;
   --rail-width-tablet: 60px;
@@ -111,7 +115,7 @@
   /* 圆角规范，单位为像素 */
   --radius-xs: 4px;
   --radius-control: 8px;
-  --radius-card: 10px;
+  --radius-card: 8px;
   --radius-dialog: 14px;
   --radius-pill: 999px;
 
@@ -120,8 +124,6 @@
   --shadow-sm: 0 2px 8px oklch(22% 0.02 255 / 0.07), 0 1px 2px oklch(22% 0.02 255 / 0.04);
   --shadow-md: 0 8px 24px oklch(20% 0.025 255 / 0.1), 0 2px 6px oklch(20% 0.025 255 / 0.05);
   --shadow-lg: 0 18px 44px oklch(18% 0.03 255 / 0.16), 0 4px 12px oklch(18% 0.03 255 / 0.06);
-  --shadow-accent: 0 4px 14px oklch(50% 0.2 262 / 0.24);
-  --shadow-topbar: 0 1px 0 var(--color-rule), 0 4px 16px oklch(22% 0.02 255 / 0.04);
   --glass-blur: 12px;
 
   /* 动效曲线与时长，支持在减弱动态效果下自动降级 */
@@ -131,13 +133,44 @@
   --motion-menu: 180ms;
   --motion-panel: 220ms;
   --motion-reduced: 80ms;
-  --motion-ambient: 20s;
   --motion-pulse: 2.8s;
 
   /* 页面叠放层级 */
-  --z-ambient: 0;
   --z-raised: 10;
   --z-sticky: 20;
   --z-topbar: 40;
   --z-toast: 500;
+}
+
+/* 深色模式只更换界面颜色，作品背景和网格配色保持不变 */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-paper: #2b2b2a;
+  --color-topbar: #353534;
+  --color-tool-rail: #222221;
+  --color-surface-subtle: #333332;
+  --color-field: #252524;
+  --color-surface-glass: #30302fee;
+  --color-workspace: #242423;
+  --color-hover: #3e3e3c;
+  --color-active: #494947;
+  --color-rule: #4b4b48;
+  --color-rule-soft: #3b3b39;
+  --color-input-rule: #595957;
+  --color-input-hover: #81817e;
+  --color-ink: #f3f3f0;
+  --color-ink-secondary: #deded9;
+  --color-muted: #b6b6b0;
+  --color-accent: #86baff;
+  --color-primary: #1c5fba;
+  --color-primary-hover: #224f96;
+  --color-accent-soft: #223a55;
+  --color-selected: #233952;
+  --color-focus: #a4ccff;
+  --color-success: #82c3a1;
+  --color-success-glow: oklch(55% 0.16 158 / 0.28);
+  --color-error: #ffa198;
+  --color-danger-hover: #912018;
+  --color-danger-subtle: #fff0ee;
+  --color-backdrop: oklch(18% 0.018 255 / 0.34);
 }

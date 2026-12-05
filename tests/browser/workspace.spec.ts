@@ -922,11 +922,18 @@ async function checkLiveConstructionDrag(page: Page): Promise<void> {
   expect(restored.shapes[3].y).toBe(200);
 }
 
-/** 验证标题栏控件布局、标签居中、界面文字选择与保存导出职责 */
+/** 验证作品标题靠左、标题栏控件顺序和保存导出职责 */
 async function checkHeaderAndExport(page: Page): Promise<void> {
   await openBoard(page, createDocument());
   await expect(page.locator(".topbar #archive-select")).toBeVisible();
   await expect(page.locator("#inspector #archive-select")).toHaveCount(0);
+  const brandBox = await page.locator(".brand").boundingBox();
+  const nameBox = await page.locator("#document-name").boundingBox();
+  if (brandBox === null || nameBox === null) {
+    throw new Error("标题栏品牌或作品标题未显示");
+  }
+  expect(nameBox.x).toBeGreaterThan(brandBox.x + brandBox.width);
+  expect(nameBox.x).toBeLessThan(brandBox.x + brandBox.width + 40);
   const ids = ["archive-select", "readonly-button", "snap-button", "grid-button"];
   await expect(page.locator(".commandbar")).toHaveCount(0);
   await expect(page.locator('.header-workspace [data-action="undo"]')).toBeVisible();
@@ -1279,6 +1286,47 @@ async function checkConstructionMethods(page: Page): Promise<void> {
   const constructed = await saved(page);
   expect(constructed.shapes.length).toBe(before.shapes.length + 2);
 }
+/** 主题选择留在浏览器中，并且不改画板自己的背景设置 */
+async function checkThemeToggle(page: Page): Promise<void> {
+  const document = createDocument();
+  document.background = "#f3efe4";
+  await openBoard(page, document);
+  const button = page.locator("#theme-button");
+  await expect(button).toHaveAttribute("aria-label", "切换深色模式");
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+
+  /** 读取默认浅色界面的主题和主要文字颜色 */
+  function readLightTheme(): string[] {
+    const root = window.document.documentElement;
+    return [
+      root.dataset.theme || "",
+      getComputedStyle(root).colorScheme,
+      getComputedStyle(window.document.body).color
+    ];
+  }
+  const lightState = await page.evaluate(readLightTheme);
+  expect(lightState[0]).toBe("light");
+  expect(lightState[1]).toBe("light");
+  expect(lightState[2]).toBe("rgb(36, 41, 37)");
+
+  await button.click();
+  await expect(button).toHaveAttribute("aria-label", "切换浅色模式");
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  expect((await saved(page)).background).toBe("#f3efe4");
+
+  await page.reload();
+  await expect(page.locator("#theme-button")).toHaveAttribute("aria-pressed", "false");
+  await page.locator("#theme-button").click();
+  await expect(page.locator("#theme-button")).toHaveAttribute("aria-label", "切换深色模式");
+  await page.reload();
+  await expect(page.locator("#theme-button")).toHaveAttribute("aria-pressed", "true");
+}
+
+/** 检查浅色和深色主题可以切换并在重载后保留 */
+async function testThemeToggle(): Promise<void> {
+  await runBrowser(checkThemeToggle);
+}
+
 
 /** 从整图选区生成各边中点，撤销后用矩形和补选的点批量作垂线 */
 async function checkWholeShapeConstruction(page: Page): Promise<void> {
@@ -2133,6 +2181,7 @@ test("画布颜色保存与导出预览无溢出", testBackgroundAndPreview);
 test("文字配置栏独立菜单与响应式布局", testTextToolbarLayout);
 test("长按左键平移与快速拖动对象", testHoldPan);
 test("所有几何方法支持先选工具再选来源", testConstructionMethods);
+test("浅色和深色模式切换并独立于画板背景", testThemeToggle);
 test("导入 SVG 的两条边可分别选择并联动", testImportedEdges);
 test("先选整图再批量取中点和作垂线", testWholeShapeConstruction);
 test("存档字体工具菜单重复点击收起", testMenuToggle);

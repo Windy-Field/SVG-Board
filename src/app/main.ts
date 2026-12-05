@@ -50,6 +50,7 @@ import { openMathDialog, setupMathDialogs } from "../ui/math-dialogs";
 import { axisStep } from "../canvas/axes";
 import { COORDINATE_UNIT } from "../math/coordinates";
 import { refreshIcons } from "../ui/ui";
+import { initializeTheme, toggleTheme } from "../ui/theme";
 import { handleExportAction, setupExportDialog } from "../ui/export-dialog";
 import { handleReplayAction, openReplay, setupReplay } from "../ui/replay";
 import { hideMessage, notify, notifyConstruction } from "../ui/feedback";
@@ -841,6 +842,8 @@ async function executeAction(action: string): Promise<void> {
     } else {
       notify("已恢复编辑");
     }
+  } else if (action === "toggle-theme") {
+    toggleTheme();
   } else if (action === "open-archive-order") {
     renderArchiveOrder(archives.items, "");
     getDialog("archive-order-dialog").showModal();
@@ -1541,7 +1544,7 @@ function handlePageHide(): void {
 }
 
 mountInterface();
-mountMathView();
+initializeTheme();
 archives = new Archives();
 const initial = loadInitialDocument();
 if (initial.settings !== undefined && initial.settings.inspectorOpen !== undefined) {
@@ -1719,6 +1722,7 @@ function isViewAction(action: string): boolean {
   }
   return [
     "readonly",
+    "toggle-theme",
     "save",
     "copy",
     "copy-svg",
@@ -1921,23 +1925,4 @@ function handlePolygonSubmit(event: SubmitEvent): void {
   scheduleSave();
   board.setTool("polygon");
   getDialog("polygon-dialog").close();
-}
-
-/** 坐标轴按钮紧跟网格，比例尺固定放在画布右上角 */
-function mountMathView(): void {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.id = "axes-button";
-  button.className = "icon-button";
-  button.dataset.action = "axes";
-  button.title = "显示坐标轴";
-  button.setAttribute("aria-label", "显示坐标轴");
-  button.setAttribute("aria-pressed", "true");
-  button.innerHTML = '<i data-lucide="axis-3d" aria-hidden="true"></i>';
-  getElement("grid-button").after(button);
-  const scale = document.createElement("div");
-  scale.id = "canvas-scale";
-  scale.className = "canvas-scale";
-  scale.setAttribute("aria-label", "坐标轴比例尺");
-  getElement("canvas-host").append(scale);
 }

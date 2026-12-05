@@ -13,6 +13,7 @@
 }
 
 .text-toolbar {
+  color-scheme: inherit;
   position: absolute;
   z-index: var(--z-raised);
   display: flex;
