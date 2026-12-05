@@ -130,7 +130,7 @@ function handleFontKeyDown(event: KeyboardEvent): void {
   event.stopPropagation();
 }
 
-/** 原生弹出层关闭时同步读屏可见的展开状态 */
+/** 同步菜单展开状态，打开时把菜单移到按钮旁边 */
 function handleFontToggle(): void {
   const menu = document.getElementById("font-menu");
   const button = document.getElementById("font-menu-button");
@@ -139,10 +139,6 @@ function handleFontToggle(): void {
     button.setAttribute("aria-expanded", String(open));
     if (open) {
       positionFontMenu(menu, button);
-      const selected = menu.querySelector('[aria-checked="true"]');
-      if (selected instanceof HTMLButtonElement) {
-        selected.focus();
-      }
     }
   }
 }
@@ -172,11 +168,11 @@ export function updateTextToolbar(
       fontLabel.textContent = font.label;
     }
   }
-  for (const button of document.querySelectorAll("#font-menu [data-font-value]")) {
-    button.setAttribute(
-      "aria-checked",
-      String(button.getAttribute("data-font-value") === shape.fontFamily)
-    );
+  // 由浏览器在菜单打开时聚焦当前字体，避免晚到的事件打断方向键
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#font-menu button")) {
+    const selected = button.dataset.fontValue === shape.fontFamily;
+    button.autofocus = selected;
+    button.setAttribute("aria-checked", String(selected));
   }
   for (const control of toolbar.querySelectorAll("[data-text-property]")) {
     if (control instanceof HTMLElement) {
