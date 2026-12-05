@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createDocument, createShape, GRID_SIZE, MAX_NAME_LENGTH } from "../../src/core/model";
 import { parseDocument } from "../../src/storage/document";
 import { createFlowTemplate } from "../../src/objects/templates";
-import type { BoardDocument, Point } from "../../src/core/types";
+import type { BoardDocument, Point, Shape } from "../../src/core/types";
 import { selectArchive, testArtifact, useDownloadSave } from "./helpers";
 import { constructShape } from "../../src/core/commands";
 
@@ -236,6 +236,42 @@ async function checkTextEditingAndSave(page: Page): Promise<void> {
   const verticalFile = await downloadWithSaveShortcut(page);
   await expect(dialog).toBeHidden();
   expect(verticalFile.shapes[2].text).toBe("竖排已更新");
+}
+
+/** 从内置流程图中双击组合里的文字，保存后检查文字仍属于原来的组合 */
+async function checkGroupedTextEditing(page: Page): Promise<void> {
+  await openBoard(page, createDocument());
+  await selectArchive(page, MICROPROGRAM_NAME);
+  await page.getByRole("button", { name: "适应画布", exact: true }).click();
+  const original = await saved(page);
+  const index = original.shapes.findIndex(isAddressText);
+  expect(index).toBeGreaterThanOrEqual(0);
+  const text = original.shapes[index];
+  expect(text.group).not.toBe("");
+  const position = await screen(page, { x: text.x + text.width / 3, y: text.y + text.height / 2 });
+  await page.mouse.click(position.x, position.y);
+  await expect(page.locator("#selection-count")).toHaveText("已选择 2");
+  await page.mouse.dblclick(position.x, position.y, { delay: 80 });
+  const dialog = page.getByRole("dialog", { name: "编辑文字" });
+  const input = dialog.getByRole("textbox", { name: "文字内容" });
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(text.text);
+  await input.fill("微地址生成部件");
+  await dialog.getByRole("button", { name: "保存文字" }).click();
+  const updated = await saved(page);
+  expect(updated.shapes[index].text).toBe("微地址生成部件");
+  expect(updated.shapes[index].group).toBe(text.group);
+  expect(updated.shapes.length).toBe(original.shapes.length);
+
+  /** 找到录屏里被双击的流程图文字 */
+  function isAddressText(shape: Shape): boolean {
+    return shape.kind === "text" && shape.text === "微地址形成部件";
+  }
+}
+
+/** 在浏览器中重现流程图组内文字的编辑操作 */
+async function testGroupedTextEditing(): Promise<void> {
+  await runBrowser(checkGroupedTextEditing);
 }
 
 /** 用保存快捷键下载项目，并按项目格式读取下载的文件 */
@@ -2908,6 +2944,7 @@ test("未保存重载时显示浏览器确认，保存后不再拦截", testLeav
 test("多选求交去重并一次撤销批量垂线", testBatchConstruction);
 test("取消文字编辑不拆标签且长标签可保存", testTextCancel);
 test("双击文本框后可用快捷键保存项目文件", testTextEditingAndSave);
+test("双击流程图组合里的文字可直接修改", testGroupedTextEditing);
 test("PNG 导出显示进度并可在失败后重试", testExportFeedback);
 test("工具图标对齐与纵向文本编辑", testToolbar);
 test("示例连线可拖动且箭头端点吸附网格", testLines);

@@ -1392,8 +1392,12 @@ export class BoardCanvas {
       controls.install(object);
     }
     if (object instanceof Textbox) {
+      // 组内文字通过对话框编辑，点击轮换选区时不会打断输入
       object.editable =
-        !this.settings.readOnly && !shape.locked && shape.textDirection !== "vertical";
+        !this.settings.readOnly &&
+        !shape.locked &&
+        shape.textDirection !== "vertical" &&
+        shape.group === "";
     }
     if (this.tool === "select") {
       object.hoverCursor = "move";
@@ -2673,13 +2677,13 @@ export class BoardCanvas {
     return undefined;
   }
 
-  /** 横排文字原地编辑，竖排文字继续使用编辑对话框 */
+  /** 竖排或组内文字打开对话框，独立横排文字可在画布上直接编辑 */
   private editTextBox(id: string, event: TPointerEvent): void {
     const shape = findShape(this.document, id);
     if (this.settings.readOnly || shape === undefined || shape.hidden || shape.locked) {
       return;
     }
-    if (shape.textDirection === "vertical") {
+    if (shape.textDirection === "vertical" || shape.group !== "") {
       this.callbacks.editText(id);
       return;
     }
