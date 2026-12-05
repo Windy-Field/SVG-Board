@@ -55,7 +55,7 @@ async function testOffline(): Promise<void> {
     await page.mouse.down();
     await page.mouse.move(box.x + 300, box.y + 250, { steps: 8 });
     await page.mouse.up();
-    await expect(page.locator("#object-count")).toHaveText("1 个对象");
+    await expect(page.locator("#object-count")).toHaveText("3 个对象");
     await expect(page.getByRole("button", { name: "矩形", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true"

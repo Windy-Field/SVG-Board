@@ -8,18 +8,16 @@ import {
   updateFabricGeometry,
   usesArrowPath
 } from "./fabric-shapes";
-import { HANDLE_SIZE, SELECTION_COLOR } from "./fabric-shapes";
 import { CanvasFeedback } from "./canvas-feedback";
-import type { LockedObject } from "./canvas-feedback";
+import type { ConstructionMark, LockedObject } from "./canvas-feedback";
 import { LineControls } from "./line-controls";
 import { snapPosition } from "../geometry/snapping";
-import { addPointLabel, nextPointName } from "../objects/point-labels";
 import { OverlapSelection } from "./overlap-selection";
 import { PathControls } from "./path-controls";
 import { EditorCanvas } from "./editor-canvas";
 import { applySceneNodesToShape, cornerNode, getSceneNodes } from "../geometry/paths";
 import { smoothShapePath } from "../geometry/path-smoothing";
-import { constructShape } from "../core/commands";
+import { constructShape, prepareConstruction } from "../core/commands";
 import { constructSelection } from "../core/construction-batch";
 import type { ConstructionResult } from "../core/construction-batch";
 import { strokeInMarquee } from "../geometry/marquee";
@@ -29,10 +27,27 @@ import {
   getLinePoints,
   isConstructionLine,
   lineFromOutlineEdge,
+  SAME_POINT_DISTANCE,
+  updateRelation,
   updateRelations
 } from "../geometry/geometry";
-import { nearestOutlineEdge, straightOutlineEdges } from "../geometry/outlines";
+import { extendedLinePoints } from "../geometry/extended-lines";
+import { outlineEdgeDistance, straightOutlineEdges } from "../geometry/outlines";
 import { attachNewPoint, slideAttachedPoint } from "../geometry/point-attachment";
+import { createPointMotion, pointMotionPosition } from "../geometry/point-motion";
+import type { PointMotion } from "../geometry/point-motion";
+import {
+  createPointConstruction,
+  isPointConstructionTool,
+  pointConstructionCount
+} from "../geometry/point-construction";
+import {
+  createCustomPolygonPlan,
+  createFigureControlPlan,
+  usesFigureControlPoints
+} from "../geometry/figure-controls";
+import type { FigureControlPlan } from "../geometry/figure-controls";
+import { isFigureRelation } from "../geometry/figures-from-points";
 import type { OutlineEdge } from "../geometry/outlines";
 import { hasOpenDomain } from "../math/domain";
 import { drawAxes } from "./axes";
@@ -42,9 +57,11 @@ import {
   getBounds,
   getRotatedBounds,
   GRID_SIZE,
+  canHaveNameLabel,
   isDependent,
   isLine,
   MAX_PATH_LENGTH,
+  MAX_COORDINATE,
   MAX_POLYGON_POINTS,
   MAX_SHAPES,
   MIN_POLYGON_SIDES,
@@ -74,15 +91,12 @@ import type {
   Point as BoardPoint,
   Shape,
   Tool,
+  PointConstructionTool,
   Viewport
 } from "../core/types";
 
 // 适应画布时四周预留的屏幕像素
 const CANVAS_MARGIN = 40;
-// 浅色画布使用的网格点颜色
-const GRID_COLOR = "#7889a2";
-// 深色画布使用的网格点颜色
-const GRID_LIGHT_COLOR = "#bac8dc";
 // 网格点半径，单位为屏幕像素
 const GRID_RADIUS = 1.05;
 // 单击与拖动的区分距离，单位为屏幕像素
@@ -91,6 +105,8 @@ const CLICK_DISTANCE = 4;
 const POINT_HIT_DISTANCE = 12;
 // 几何工具选择直边时允许的指针偏差，单位为屏幕像素
 const EDGE_HIT_DISTANCE = 8;
+// 几何点高亮圆环与点外缘的间隙，单位为屏幕像素
+const POINT_HIGHLIGHT_GAP = 3;
 // 右键框选边缘的容差，单位为屏幕像素
 const MARQUEE_TOLERANCE = 3;
 // 低于此亮度时使用浅色网格，取值范围为 0 至 255
@@ -122,6 +138,7 @@ export interface CanvasCallbacks {
   selected(): void;
   viewChanged(save?: boolean): void;
   editText(id: string): void;
+  labelShape(shape: Shape): void;
   notify(message: string): void;
   toolChanged(tool: Tool): void;
   symmetryClick(id: string): void;
@@ -151,6 +168,15 @@ interface ConstructionPick {
   shape: Shape;
   edgeIndex: number | undefined;
   edge: OutlineEdge | undefined;
+}
+
+/** 演示时只更新作品副本，存档和撤销仍使用原作品 */
+interface PointPlayback {
+  document: BoardDocument;
+  point: Shape;
+  motion: PointMotion;
+  started: number;
+  frame: number;
 }
 
 /** 适配 Fabric 编辑能力与作品模型，仅额外处理关系更新和绘制工具 */
@@ -193,12 +219,14 @@ export class BoardCanvas {
   private waitingForClick = false;
   private finishingClick = false;
   private segmentStart = "";
+  private pointConstructionPicks: Shape[] = [];
+  private pointPlayback: PointPlayback | null = null;
   private constructionPicks: ConstructionPick[] = [];
   private holdTimer = 0;
   private holdPosition: { x: number; y: number; pointerId: number } | null = null;
   private holdPanning = false;
   private blankPanning = false;
-  private constructionClick: ConstructionTool | null = null;
+  private toolClick: { tool: ConstructionTool | "name-label"; screen: BoardPoint } | null = null;
   private symmetryReferenceSelection = false;
 
   /** 创建画布并绑定库提供的选择、变换与绘制事件 */
@@ -385,6 +413,7 @@ export class BoardCanvas {
     if (kind === "segment") {
       this.segmentStart = sources[0].id;
       this.selectedIds = [this.segmentStart];
+      this.updateConstructionFeedback();
       this.finishSelection();
       return;
     }
@@ -403,8 +432,149 @@ export class BoardCanvas {
       }
       this.constructionPicks.push({ shape: shape, edgeIndex: edgeIndex, edge: edge });
     }
-    this.updateConstructionEdges(undefined);
+    this.updateConstructionFeedback();
     this.finishSelection();
+  }
+
+  /** 先选的几何点可直接构图，也可以再到画布上补选 */
+  startPointConstruction(tool: PointConstructionTool, sources: Shape[]): void {
+    this.setTool(tool);
+    if (this.settings.readOnly) {
+      return;
+    }
+    const needed = pointConstructionCount(tool);
+    if (sources.length > needed) {
+      this.callbacks.notify("请选择 " + needed + " 个点");
+      return;
+    }
+    for (const source of sources) {
+      if (source.kind === "point" && !this.hasPointConstructionSource(source.id)) {
+        this.pointConstructionPicks.push(source);
+      }
+    }
+    this.selectedIds = [];
+    this.updatePointConstructionFeedback(tool);
+    if (this.pointConstructionPicks.length >= pointConstructionCount(tool)) {
+      this.finishPointConstruction(tool);
+    }
+  }
+
+  /** 检查该点是否已作为当前工具的来源 */
+  private hasPointConstructionSource(id: string): boolean {
+    for (const source of this.pointConstructionPicks) {
+      if (source.id === id) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 新建或连接几何点时复用点的吸附与轮廓附着规则 */
+  private resolveConstructionPoint(event: TPointerEvent): Shape {
+    const position = this.fabric.getScenePoint(event);
+    const existing = this.findNearbyPoint(position);
+    if (existing !== undefined) {
+      return existing;
+    }
+    return this.draftSegmentPoint(position, this.freePoint(event));
+  }
+
+  /** 高亮已经选定的来源点，并绘制当前的圆、线或中点预览 */
+  private updatePointConstructionFeedback(tool: PointConstructionTool, next?: Shape): void {
+    const sources: ConstructionMark[] = [];
+    for (const shape of this.pointConstructionPicks) {
+      sources.push(this.pointConstructionMark(shape));
+    }
+    let hover: ConstructionMark | undefined;
+    if (next !== undefined) {
+      hover = this.pointConstructionMark(next);
+    }
+    const results: ConstructionMark[] = [];
+    const needed = pointConstructionCount(tool);
+    const pickedCount = this.pointConstructionPicks.length;
+    if (next !== undefined && pickedCount + 1 === needed) {
+      const points = this.pointConstructionPicks.slice();
+      points.push(next);
+      const preview = createPointConstruction(tool, points);
+      if (preview !== undefined) {
+        results.push(this.pointConstructionMark(preview));
+      }
+    }
+    this.feedback.setConstruction(sources, hover, results);
+  }
+
+  /** 收齐来源后把动态几何对象追加到 SVG 作品，并刷新撤销历史 */
+  private finishPointConstruction(tool: PointConstructionTool): void {
+    const shape = createPointConstruction(tool, this.pointConstructionPicks);
+    if (shape === undefined) {
+      this.pointConstructionPicks.pop();
+      this.updatePointConstructionFeedback(tool);
+      this.callbacks.notify("所选点无法构成该图形");
+      return;
+    }
+    let requiredSlots = 1;
+    for (const point of this.pointConstructionPicks) {
+      if (findShape(this.document, point.id) === undefined) {
+        requiredSlots = requiredSlots + 1;
+      }
+    }
+    if (this.document.shapes.length + requiredSlots > MAX_SHAPES) {
+      this.pointConstructionPicks.pop();
+      this.updatePointConstructionFeedback(tool);
+      this.callbacks.notify("对象数量已达上限");
+      return;
+    }
+    this.feedback.setConstruction([], undefined, []);
+    // 来源点先加入，这样存档里的依赖顺序和撤销记录都完整
+    for (const point of this.pointConstructionPicks) {
+      if (findShape(this.document, point.id) === undefined) {
+        this.addSegmentPoint(point);
+      }
+    }
+    this.pointConstructionPicks = [];
+    shape.stroke = this.settings.stroke;
+    shape.layer = this.document.shapes.length;
+    this.document.shapes.push(shape);
+    this.selectedIds = [shape.id];
+    this.render();
+    this.callbacks.changed();
+  }
+
+  /** 鼠标释放时创建或拾取当前来源点 */
+  private placePointConstructionSource(event: TPointerEvent): void {
+    const tool = this.tool;
+    if (!isPointConstructionTool(tool)) {
+      return;
+    }
+    if (this.settings.readOnly) {
+      return;
+    }
+    const point = this.resolveConstructionPoint(event);
+    for (const source of this.pointConstructionPicks) {
+      if (source.id === point.id || this.sameConstructionPoint(source, point)) {
+        return;
+      }
+    }
+    this.pointConstructionPicks.push(point);
+    this.selectedIds = [];
+    if (this.pointConstructionPicks.length >= pointConstructionCount(tool)) {
+      this.finishPointConstruction(tool);
+      return;
+    }
+    this.updatePointConstructionFeedback(tool);
+  }
+
+  /** 点的外缘保持屏幕尺寸，圆预览按画布缩放显示实际半径 */
+  private pointConstructionMark(shape: Shape): ConstructionMark {
+    if (shape.kind === "point") {
+      const radius = shape.pointRadius * this.viewport.zoom + POINT_HIGHLIGHT_GAP;
+      return { point: shape, radius: radius };
+    }
+    if (shape.kind === "ellipse") {
+      const center = { x: shape.x + shape.width / 2, y: shape.y + shape.height / 2 };
+      return { center: center, radius: (shape.width / 2) * this.viewport.zoom };
+    }
+    return this.visibleConstructionLine(shape);
   }
 
   /** 进入只读前撤回未完成操作，保留查看和选择能力 */
@@ -491,6 +661,7 @@ export class BoardCanvas {
     this.viewport.x = transform[4];
     this.viewport.y = transform[5];
     this.refreshExtendedLines();
+    this.updateConstructionFeedback();
     this.callbacks.viewChanged(true);
     this.fabric.renderAll();
   }
@@ -506,6 +677,7 @@ export class BoardCanvas {
       this.viewport.y
     ]);
     this.refreshExtendedLines();
+    this.updateConstructionFeedback();
     this.callbacks.viewChanged(save);
     this.fabric.renderAll();
   }
@@ -673,6 +845,9 @@ export class BoardCanvas {
       for (const id of this.selectedIds) {
         const object = this.objects.get(id);
         const shape = findShape(this.document, id);
+        if (object !== undefined && shape !== undefined) {
+          this.configureObject(shape, object);
+        }
         let selectable = this.tool === "select" || isConstructionTool(this.tool);
         if (shape !== undefined && (shape.kind === "curve" || shape.kind === "path")) {
           selectable = true;
@@ -686,12 +861,8 @@ export class BoardCanvas {
       } else if (active.length > 1) {
         const selection = new ActiveSelection(active, {
           canvas: this.fabric,
-          cornerStyle: "circle",
-          cornerSize: HANDLE_SIZE,
-          transparentCorners: false,
-          cornerColor: "#ffffff",
-          cornerStrokeColor: SELECTION_COLOR,
-          borderColor: SELECTION_COLOR,
+          hasBorders: false,
+          hasControls: false,
           lockSkewingX: true,
           lockSkewingY: true,
           lockScalingFlip: true
@@ -715,7 +886,12 @@ export class BoardCanvas {
         fixed = true;
       }
     }
+    // 多选时关闭每个对象的默认外框，由画布反馈层沿真实轮廓标记
+    for (const object of this.fabric.getActiveObjects()) {
+      object.set({ hasBorders: false, hasControls: false });
+    }
     selection.set({
+      hasBorders: false,
       lockMovementX: fixed,
       lockMovementY: fixed,
       lockScalingX: fixed,
@@ -724,8 +900,61 @@ export class BoardCanvas {
       lockSkewingX: true,
       lockSkewingY: true,
       lockScalingFlip: true,
-      hasControls: !fixed
+      hasControls: false
     });
+  }
+
+  /** 判断图形是否由可拖动的几何点控制 */
+  private hasFigureControlPoints(shape: Shape): boolean {
+    if (isFigureRelation(shape.relation.kind)) {
+      return true;
+    }
+    return (
+      shape.kind === "line" &&
+      shape.relation.kind === "segment" &&
+      shape.relation.sources.length === 2
+    );
+  }
+
+  /** 按图形本次位移同步控制点，保留点与图形之间的构造关系 */
+  private moveFigureControlPoints(shape: Shape, center: Point): void {
+    const original = this.originals.get(shape.id);
+    const initialCenter = this.initialCenters.get(shape.id);
+    if (original === undefined || initialCenter === undefined) {
+      return;
+    }
+    const offsetX = center.x - initialCenter.x;
+    const offsetY = center.y - initialCenter.y;
+    const movingPoints: Shape[] = [];
+    for (const sourceId of shape.relation.sources) {
+      const controlPoint = findShape(this.document, sourceId);
+      const originalPoint = this.originals.get(sourceId);
+      if (
+        controlPoint === undefined ||
+        controlPoint.kind !== "point" ||
+        originalPoint === undefined ||
+        originalPoint.kind !== "point"
+      ) {
+        continue;
+      }
+      const position = {
+        x: originalPoint.x + offsetX,
+        y: originalPoint.y + offsetY
+      };
+      if (controlPoint.relation.kind === "point-on-outline") {
+        slideAttachedPoint(this.document, controlPoint, position, this.viewBounds());
+      } else if (controlPoint.relation.kind === "none" && !controlPoint.locked) {
+        controlPoint.x = position.x;
+        controlPoint.y = position.y;
+      }
+      // 组内对象的位置由 Fabric 管理，拖动期间改用反馈层显示最新点位
+      const controlObject = this.objects.get(controlPoint.id);
+      if (controlObject !== undefined) {
+        controlObject.visible = false;
+      }
+      movingPoints.push(controlPoint);
+    }
+    this.feedback.setMovingControlPoints(movingPoints);
   }
 
   /** 同步全局位置和缩放比例，多选时不能直接读取组内的局部坐标 */
@@ -741,13 +970,18 @@ export class BoardCanvas {
     if (shape.kind === "function") {
       return;
     }
+    const center = object.getCenterPoint();
+    if (this.hasFigureControlPoints(shape)) {
+      this.moveFigureControlPoints(shape, center);
+      return;
+    }
     if (shape.relation.kind === "point-on-outline") {
       return;
     }
-    if (isDependent(shape)) {
+    const attachedLabel = shape.relation.kind === "label";
+    if (isDependent(shape) && !attachedLabel) {
       shape.relation = { kind: "none", sources: [] };
     }
-    const center = object.getCenterPoint();
     if (shape.kind === "line" && shape.lineType !== "segment") {
       const original = this.originals.get(id);
       const initial = this.initialCenters.get(id);
@@ -788,7 +1022,12 @@ export class BoardCanvas {
       width = object.width * scale.x;
       height = object.height * scale.y;
     }
-    moveShape(shape, center.x - width / 2 - shape.x, center.y - height / 2 - shape.y);
+    // 来源和标签一起拖动时，只移动来源，避免把位移再加到标签上
+    if (!attachedLabel || !this.selectedIds.includes(shape.relation.sources[0])) {
+      const offsetX = center.x - width / 2 - shape.x;
+      const offsetY = center.y - height / 2 - shape.y;
+      moveShape(shape, offsetX, offsetY);
+    }
     resizeShape(shape, width, height);
     shape.rotation = object.getTotalAngle();
     if (object instanceof Textbox) {
@@ -839,8 +1078,8 @@ export class BoardCanvas {
     this.fabric.renderAll();
   }
 
-  /** 拖动时按对象类型吸附，不干扰缩放或旋转 */
-  private handleMoving(event: { target: FabricObject }): void {
+  /** 拖动时按对象类型吸附，按住 Alt 可暂时跳过自由点吸附 */
+  private handleMoving(event: { target: FabricObject; e: TPointerEvent }): void {
     const center = event.target.getCenterPoint();
     const id = this.ids.get(event.target);
     const shape = findShape(this.document, id || "");
@@ -849,7 +1088,8 @@ export class BoardCanvas {
       this.handleTransforming();
       return;
     }
-    if (this.settings.snap) {
+    const free = shape !== undefined && shape.kind === "point" && this.freePoint(event.e);
+    if (this.settings.snap && !free) {
       let position = {
         x: Math.round(center.x / GRID_SIZE) * GRID_SIZE,
         y: Math.round(center.y / GRID_SIZE) * GRID_SIZE
@@ -891,6 +1131,75 @@ export class BoardCanvas {
     this.callbacks.changed();
   }
 
+  /** 播放或结束所选附着点的运动，返回当前播放状态 */
+  togglePointPlayback(id: string): boolean {
+    if (this.pointPlayback !== null) {
+      const samePoint = this.pointPlayback.point.id === id;
+      this.stopPointPlayback();
+      if (samePoint) {
+        return false;
+      }
+    }
+    const original = findShape(this.document, id);
+    const object = this.objects.get(id);
+    if (original === undefined || object === undefined || !object.visible) {
+      return false;
+    }
+    const source = findShape(this.document, original.relation.sources[0]);
+    if (source === undefined) {
+      return false;
+    }
+    const motion = createPointMotion(original, source, this.viewBounds());
+    if (motion === undefined) {
+      return false;
+    }
+    const preview = structuredClone(this.document);
+    const point = findShape(preview, id);
+    if (point === undefined) {
+      return false;
+    }
+    const frame = window.requestAnimationFrame(this.playPointFrame.bind(this));
+    this.pointPlayback = {
+      document: preview,
+      point: point,
+      motion: motion,
+      started: performance.now(),
+      frame: frame
+    };
+    return true;
+  }
+
+  /** 查询当前播放的动点，供属性面板显示按钮状态 */
+  playingPointId(): string {
+    if (this.pointPlayback === null) {
+      return "";
+    }
+    return this.pointPlayback.point.id;
+  }
+
+  /** 每帧沿来源调整参数，再按原有依赖顺序重算图形 */
+  private playPointFrame(time: number): void {
+    const playback = this.pointPlayback;
+    if (playback === null) {
+      return;
+    }
+    const elapsed = Math.max(0, time - playback.started);
+    playback.point.relation.outlinePosition = pointMotionPosition(playback.motion, elapsed);
+    this.refreshRelationships(playback.document);
+    playback.frame = window.requestAnimationFrame(this.playPointFrame.bind(this));
+  }
+
+  /** 结束运动演示并恢复保存时的点位置 */
+  private stopPointPlayback(): boolean {
+    if (this.pointPlayback === null) {
+      return false;
+    }
+    window.cancelAnimationFrame(this.pointPlayback.frame);
+    this.pointPlayback = null;
+    this.refreshRelationships();
+    return true;
+  }
+
   /** 原生文本编辑结束后保存文字，编辑期间不重建输入对象 */
   private handleTextExited(): void {
     if (this.rebuilding) {
@@ -905,15 +1214,20 @@ export class BoardCanvas {
   }
 
   /** 重新计算构造与标签，退化的交点立即隐藏，恢复有效后再次显示 */
-  private refreshRelationships(): void {
-    const invalid = updateRelations(this.document);
-    for (const shape of this.document.shapes) {
+  private refreshRelationships(document: BoardDocument = this.document): void {
+    const invalid = updateRelations(document);
+    const locked: LockedObject[] = [];
+    const bounds = this.viewBounds();
+    for (const shape of document.shapes) {
       const object = this.objects.get(shape.id);
       if (object !== undefined && (isDependent(shape) || shape.textPathId !== undefined)) {
         object.visible = !shape.hidden && !invalid.has(shape.id);
         if (object.visible) {
-          updateFabricGeometry(object, shape, this.viewBounds(), this.document.shapes);
+          updateFabricGeometry(object, shape, bounds, document.shapes);
         }
+      }
+      if (object !== undefined && shape.locked) {
+        locked.push({ object: object, shape: shape });
       }
       const label = this.labels.get(shape.id);
       if (label !== undefined) {
@@ -932,6 +1246,7 @@ export class BoardCanvas {
         }
       }
     }
+    this.feedback.setLocked(locked);
     this.fabric.requestRenderAll();
   }
 
@@ -944,6 +1259,11 @@ export class BoardCanvas {
       shape.kind === "function";
     const stretchable =
       !this.settings.readOnly && this.tool === "select" && isConstructionLine(shape);
+    let hasControls = (!fixed || stretchable) && shape.kind !== "point";
+    // 控制点负责调整关联图形，关闭外框手柄避免鼠标抓错目标
+    if (isFigureRelation(shape.relation.kind)) {
+      hasControls = false;
+    }
     object.set({
       selectable: this.tool === "select",
       evented: true,
@@ -954,7 +1274,8 @@ export class BoardCanvas {
       lockScalingY: fixed || shape.kind === "point",
       lockSkewingX: true,
       lockSkewingY: true,
-      hasControls: (!fixed || stretchable) && shape.kind !== "point",
+      hasBorders: false,
+      hasControls: hasControls,
       hoverCursor: "crosshair",
       moveCursor: "crosshair"
     });
@@ -1008,7 +1329,7 @@ export class BoardCanvas {
     this.fabric.renderAll();
   }
 
-  /** 获取画布坐标，需要时吸附网格 */
+  /** 获取绘图指针位置，并按设置吸附 */
   private getPosition(event: TPointerEvent): BoardPoint {
     const position = this.fabric.getScenePoint(event);
     return this.snapPoint(position, "");
@@ -1026,23 +1347,82 @@ export class BoardCanvas {
     );
   }
 
-  /** 优先采用附近已有几何点，点击空白处时新建独立端点 */
-  private segmentPoint(position: BoardPoint): Shape {
-    const nearest = this.findNearbyPoint(position);
-    if (nearest !== undefined) {
-      return nearest;
+  /** 计算新端点的实际位置，保留吸附到轮廓后需要的关系 */
+  private draftSegmentPoint(position: BoardPoint, free: boolean): Shape {
+    let snapped = position;
+    if (!free) {
+      snapped = this.snapPoint(position, "");
     }
-    const snapped = this.snapPoint(position, "");
     const point = createShape("point", snapped);
-    this.attachPointAt(point, position);
+    if (!free) {
+      this.attachPointAt(point, position);
+    }
+    return point;
+  }
+
+  /** 用当前绘图样式将新端点加入作品 */
+  private addSegmentPoint(point: Shape): void {
     point.stroke = this.settings.stroke;
     point.fill = this.settings.fill;
     point.layer = this.document.shapes.length;
-    point.name = nextPointName(this.document);
-    point.text = point.name;
     this.document.shapes.push(point);
-    addPointLabel(this.document, point);
-    return point;
+  }
+
+  /** 建立无字母的控制点，并让它们成为图形可保存的来源 */
+  private addFigureControlPoints(shape: Shape, plan: FigureControlPlan): boolean {
+    const controlPoints: Shape[] = [];
+    const newPoints: Shape[] = [];
+    const minimumDistance = POINT_HIT_DISTANCE / this.viewport.zoom;
+    for (const position of plan.positions) {
+      let point = this.findNearbyPoint(position);
+      if (point === undefined) {
+        for (const pending of newPoints) {
+          const distance = Math.hypot(pending.x - position.x, pending.y - position.y);
+          if (distance <= minimumDistance) {
+            point = pending;
+          }
+        }
+      }
+      if (point === undefined) {
+        point = this.draftSegmentPoint(position, false);
+        point.stroke = this.settings.stroke;
+        point.fill = this.settings.fill;
+        point.name = "控制点";
+        point.text = "";
+        newPoints.push(point);
+      }
+      if (controlPoints.includes(point)) {
+        return false;
+      }
+      controlPoints.push(point);
+    }
+    if (this.document.shapes.length + newPoints.length + 1 > MAX_SHAPES) {
+      return false;
+    }
+    let pointIndex = 0;
+    for (const point of controlPoints) {
+      if (point.layer <= shape.layer) {
+        point.layer = shape.layer + pointIndex + 1;
+      }
+      pointIndex = pointIndex + 1;
+    }
+    // 控制点先保存，关系校验和撤销记录才能按依赖顺序处理
+    for (const point of newPoints) {
+      this.document.shapes.push(point);
+    }
+    const sourceIds: string[] = [];
+    for (const point of controlPoints) {
+      sourceIds.push(point.id);
+    }
+    shape.relation = { kind: plan.relation, sources: sourceIds };
+    if (updateRelation(this.document, shape)) {
+      return true;
+    }
+    while (newPoints.length > 0) {
+      this.document.shapes.pop();
+      newPoints.pop();
+    }
+    return false;
   }
 
   /** 只使用实际显示的对象作为来源，避免依附到已经退化的构造 */
@@ -1070,7 +1450,10 @@ export class BoardCanvas {
     let distance = POINT_HIT_DISTANCE / this.viewport.zoom;
     for (const shape of this.document.shapes) {
       const object = this.objects.get(shape.id);
-      if (shape.kind !== "point" || shape.hidden || object === undefined || !object.visible) {
+      if (shape.kind !== "point" || shape.hidden || shape.opacity === 0) {
+        continue;
+      }
+      if (object === undefined || !object.visible) {
         continue;
       }
       const current = Math.hypot(shape.x - position.x, shape.y - position.y);
@@ -1093,25 +1476,51 @@ export class BoardCanvas {
   }
 
   /** 两次点击确定来源点，完成后可继续创建下一条直线 */
-  private placeSegmentPoint(position: BoardPoint): void {
-    if (this.document.shapes.length > MAX_SHAPES - 3) {
+  private placeSegmentPoint(event: TPointerEvent): void {
+    const position = this.fabric.getScenePoint(event);
+    const first = findShape(this.document, this.segmentStart);
+    const existing = this.findNearbyPoint(position);
+    let point = existing;
+    if (point === undefined) {
+      point = this.draftSegmentPoint(position, this.freePoint(event));
+    }
+    if (first !== undefined && this.sameConstructionPoint(first, point)) {
+      return;
+    }
+    // 只为这次新增的点和直线预留位置，确保可以一起写入作品
+    let requiredSlots = 0;
+    if (existing === undefined) {
+      requiredSlots = requiredSlots + 1;
+    }
+    if (first !== undefined) {
+      requiredSlots = requiredSlots + 1;
+    }
+    if (this.document.shapes.length + requiredSlots > MAX_SHAPES) {
       this.callbacks.notify("对象数量已达上限");
       return;
     }
-    const point = this.segmentPoint(position);
-    const first = findShape(this.document, this.segmentStart);
+    if (existing === undefined) {
+      this.addSegmentPoint(point);
+    }
     if (first === undefined) {
       // 新直线可以连接构造点，不解除该点原有的来源关系
       this.segmentStart = point.id;
       this.selectedIds = [point.id];
-    } else if (first.id !== point.id) {
+    } else {
       const line = constructShape(this.document, [first, point], "segment");
       this.selectedIds = [line.id];
       this.segmentStart = "";
       this.callbacks.notify("已创建两点直线");
     }
     this.render();
+    this.updateConstructionFeedback();
     this.callbacks.changed();
+  }
+
+  /** 重合的两个点无法确定直线方向，预览和落笔都跳过这种组合 */
+  private sameConstructionPoint(first: BoardPoint, second: BoardPoint): boolean {
+    const distance = Math.hypot(second.x - first.x, second.y - first.y);
+    return distance < SAME_POINT_DISTANCE;
   }
 
   /** 根据点击位置挑选几何来源，文字标签不会代替底下的点或线 */
@@ -1132,11 +1541,11 @@ export class BoardCanvas {
     if (candidate.edge === undefined) {
       this.selectedIds.push(candidate.shape.id);
     }
-    this.updateConstructionEdges(undefined);
+    this.updateConstructionFeedback();
     this.finishSelection();
   }
 
-  /** 按显示顺序查找指针下的来源，封闭图形只在可用的直边附近命中 */
+  /** 按指针到描边的距离选择来源，距离相同时保留最上层的图形 */
   private findConstructionPick(
     kind: ConstructionTool,
     event: TPointerEvent
@@ -1146,37 +1555,116 @@ export class BoardCanvas {
     for (const pick of this.constructionPicks) {
       selected.push(pick.shape);
     }
+    let nearest: ConstructionPick | undefined;
+    let minimum = Infinity;
+    const shapes = new Map<string, Shape>();
+    for (const shape of this.document.shapes) {
+      shapes.set(shape.id, shape);
+    }
     const objects = this.fabric.getObjects();
-    objects.reverse();
-    for (const object of objects) {
+    for (let index = objects.length - 1; index >= 0; index = index - 1) {
+      const object = objects[index];
       const id = this.ids.get(object);
-      const candidate = findShape(this.document, id || "");
-      if (candidate === undefined || !object.visible) {
+      if (id === undefined || !object.visible || object.opacity === 0) {
         continue;
       }
-      if (candidate.kind === "point" || candidate.kind === "line") {
-        const match = this.fabric.searchPossibleTargets([object], position);
-        if (match.target !== undefined && acceptsConstructionSource(kind, selected, candidate)) {
-          return { shape: candidate, edgeIndex: undefined, edge: undefined };
-        }
+      const candidate = shapes.get(id);
+      if (candidate === undefined) {
         continue;
       }
-      if (kind === "segment") {
+      const padding = EDGE_HIT_DISTANCE / this.viewport.zoom + candidate.strokeWidth / 2;
+      if (candidate.kind !== "point" && !this.isNearConstructionBounds(object, position, padding)) {
         continue;
       }
-      const edges = straightOutlineEdges(candidate);
-      const distance = EDGE_HIT_DISTANCE / this.viewport.zoom + candidate.strokeWidth / 2;
-      const edgeIndex = nearestOutlineEdge(edges, position, distance);
-      if (edgeIndex === undefined || this.isPickedEdge(candidate.id, edgeIndex)) {
+      const pick = this.closestConstructionPick(
+        kind,
+        selected,
+        candidate,
+        position,
+        padding,
+        minimum
+      );
+      if (pick === undefined) {
         continue;
       }
-      const edge = edges[edgeIndex];
-      const line = lineFromOutlineEdge(candidate, edge);
-      if (acceptsConstructionSource(kind, selected, line)) {
-        return { shape: line, edgeIndex: edgeIndex, edge: edge };
+      nearest = pick.source;
+      minimum = pick.distance;
+    }
+    return nearest;
+  }
+
+  /** 先排除离指针较远的对象，避免每次移动都解析全部 SVG 路径 */
+  private isNearConstructionBounds(
+    object: FabricObject,
+    position: BoardPoint,
+    padding: number
+  ): boolean {
+    const bounds = object.getBoundingRect();
+    return (
+      position.x >= bounds.left - padding &&
+      position.x <= bounds.left + bounds.width + padding &&
+      position.y >= bounds.top - padding &&
+      position.y <= bounds.top + bounds.height + padding
+    );
+  }
+
+  /** 查找单个图形上最近的可选点或直边，已选边不参与比较 */
+  private closestConstructionPick(
+    kind: ConstructionTool,
+    selected: Shape[],
+    candidate: Shape,
+    position: BoardPoint,
+    padding: number,
+    minimum: number
+  ): { source: ConstructionPick; distance: number } | undefined {
+    if (candidate.kind === "point") {
+      if (!acceptsConstructionSource(kind, selected, candidate)) {
+        return undefined;
+      }
+      const gap = Math.hypot(candidate.x - position.x, candidate.y - position.y);
+      const radius = Math.max(candidate.pointRadius, POINT_HIT_DISTANCE / this.viewport.zoom);
+      if (gap <= radius && gap < minimum) {
+        const source = { shape: candidate, edgeIndex: undefined, edge: undefined };
+        return { source: source, distance: gap };
+      }
+      return undefined;
+    }
+    if (candidate.kind === "line") {
+      if (!acceptsConstructionSource(kind, selected, candidate)) {
+        return undefined;
+      }
+      const line = this.visibleConstructionLine(candidate);
+      const gap = outlineEdgeDistance(line, position);
+      if (gap <= padding && gap < minimum) {
+        const source = { shape: candidate, edgeIndex: undefined, edge: undefined };
+        return { source: source, distance: gap };
+      }
+      return undefined;
+    }
+    if (kind === "segment") {
+      return undefined;
+    }
+    if (kind === "parallel" || kind === "perpendicular") {
+      if (selected.length > 0 && selected[0].kind === "line") {
+        return undefined;
       }
     }
-    return undefined;
+    const edges = straightOutlineEdges(candidate);
+    let nearest: { source: ConstructionPick; distance: number } | undefined;
+    for (let index = 0; index < edges.length; index = index + 1) {
+      if (this.isPickedEdge(candidate.id, index)) {
+        continue;
+      }
+      const edge = edges[index];
+      const gap = outlineEdgeDistance(edge, position);
+      if (gap <= padding && gap < minimum) {
+        const shape = lineFromOutlineEdge(candidate, edge);
+        const source = { shape: shape, edgeIndex: index, edge: edge };
+        nearest = { source: source, distance: gap };
+        minimum = gap;
+      }
+    }
+    return nearest;
   }
 
   /** 同一图形的不同边可同时选择，但同一条边只选一次 */
@@ -1189,30 +1677,158 @@ export class BoardCanvas {
     return false;
   }
 
-  /** 把已选边与当前指向的边交给画布提示层，不添加额外对象 */
-  private updateConstructionEdges(hover: OutlineEdge | undefined): void {
-    const edges: OutlineEdge[] = [];
-    for (const pick of this.constructionPicks) {
-      if (pick.edge !== undefined) {
-        edges.push(pick.edge);
-      }
-    }
-    this.feedback.setConstructionEdges(edges, hover);
+  /** 直线和射线的预览只画到屏幕边缘，范围与正式对象相同 */
+  private visibleConstructionLine(shape: Shape): OutlineEdge {
+    const points = extendedLinePoints(shape, this.viewBounds());
+    return { start: points[0], end: points[1] };
   }
 
-  /** 收齐来源后只提交一次构造，边号随来源编号一起保存 */
-  private completeConstructionPicks(kind: ConstructionTool): void {
+  /** 直边优先使用原始边，点的圆环随缩放调整但始终留出间隙 */
+  private constructionMark(pick: ConstructionPick): ConstructionMark {
+    if (pick.edge !== undefined) {
+      return pick.edge;
+    }
+    return this.pointConstructionMark(pick.shape);
+  }
+
+  /** 把选中来源、悬停来源和待生成结果交给画布提示层 */
+  private updateConstructionFeedback(hover?: ConstructionPick, previews: Shape[] = []): void {
+    const sources: ConstructionMark[] = [];
+    for (const pick of this.constructionPicks) {
+      sources.push(this.constructionMark(pick));
+    }
+    const first = findShape(this.document, this.segmentStart);
+    if (first !== undefined) {
+      sources.push(this.constructionMark({ shape: first, edgeIndex: undefined, edge: undefined }));
+    }
+    let next: ConstructionMark | undefined;
+    if (hover !== undefined) {
+      next = this.constructionMark(hover);
+    }
+    const results: ConstructionMark[] = [];
+    for (const preview of previews) {
+      const mark = this.constructionMark({ shape: preview, edgeIndex: undefined, edge: undefined });
+      results.push(mark);
+    }
+    this.feedback.setConstruction(sources, next, results);
+  }
+
+  /** 预览和提交共用来源转换，临时边线的编号对应原图上的边 */
+  private constructionSources(picks: ConstructionPick[]): {
+    shapes: Shape[];
+    edges: Map<Shape, number>;
+  } {
     const sources: Shape[] = [];
     const edges = new Map<Shape, number>();
-    for (const pick of this.constructionPicks) {
+    for (const pick of picks) {
       sources.push(pick.shape);
       if (pick.edgeIndex !== undefined) {
         edges.set(pick.shape, pick.edgeIndex);
       }
     }
+    return { shapes: sources, edges: edges };
+  }
+
+  /** 预览还差最后一个来源的构造，整图补选时每条已选边都参与计算 */
+  private previewConstruction(kind: ConstructionTool, event: TPointerEvent): void {
+    if (isPointConstructionTool(kind)) {
+      const next = this.resolveConstructionPoint(event);
+      if (!this.hasPointConstructionSource(next.id)) {
+        this.updatePointConstructionFeedback(kind, next);
+      } else {
+        this.updatePointConstructionFeedback(kind);
+      }
+      return;
+    }
+    if (kind === "segment") {
+      this.previewSegment(event);
+      return;
+    }
+    const hover = this.findConstructionPick(kind, event);
+    if (hover === undefined) {
+      this.updateConstructionFeedback(hover);
+      return;
+    }
+    const previews: Shape[] = [];
+    if (constructionSourceCount(kind) === 1) {
+      this.addConstructionPreview([hover], kind, previews);
+    } else {
+      for (const pick of this.constructionPicks) {
+        this.addConstructionPreview([pick, hover], kind, previews);
+      }
+    }
+    this.updateConstructionFeedback(hover, previews);
+  }
+
+  /** 用正式构造的公式和边号算出草稿，不写入作品或撤销记录 */
+  private addConstructionPreview(
+    picks: ConstructionPick[],
+    kind: ConstructionTool,
+    previews: Shape[]
+  ): void {
+    const sources = this.constructionSources(picks);
+    const preview = prepareConstruction(this.document, sources.shapes, kind, sources.edges);
+    if (!updateRelation(this.document, preview)) {
+      return;
+    }
+    if (Math.abs(preview.x) > MAX_COORDINATE || Math.abs(preview.y) > MAX_COORDINATE) {
+      return;
+    }
+    if (kind === "intersection") {
+      for (const shape of this.document.shapes) {
+        if (shape.kind !== "point") {
+          continue;
+        }
+        const distance = Math.hypot(shape.x - preview.x, shape.y - preview.y);
+        const object = this.objects.get(shape.id);
+        const visible = object !== undefined && object.visible;
+        if (distance <= SAME_POINT_DISTANCE && (shape.hidden || visible)) {
+          return;
+        }
+      }
+    }
+    previews.push(preview);
+  }
+
+  /** 检查本次落点是否临时跳过吸附，不改作品的吸附设置 */
+  private freePoint(event: TPointerEvent): boolean {
+    return event instanceof MouseEvent && event.altKey;
+  }
+
+  /** 从第一个点向待落点预览直线，空白处也显示吸附后的实际位置 */
+  private previewSegment(event: TPointerEvent): void {
+    const position = this.fabric.getScenePoint(event);
+    const candidate = this.findNearbyPoint(position);
+    const first = findShape(this.document, this.segmentStart);
+    let hover: ConstructionPick | undefined;
+    if (candidate !== undefined) {
+      hover = { shape: candidate, edgeIndex: undefined, edge: undefined };
+    }
+    if (first === undefined) {
+      this.updateConstructionFeedback(hover);
+      return;
+    }
+    let end = candidate;
+    if (end === undefined) {
+      end = this.draftSegmentPoint(position, this.freePoint(event));
+      hover = { shape: end, edgeIndex: undefined, edge: undefined };
+    }
+    if (this.sameConstructionPoint(first, end)) {
+      this.updateConstructionFeedback();
+      return;
+    }
+    // 空白处的预览点还没有加入作品，直接使用它的坐标确定方向
+    const line = lineFromOutlineEdge(first, { start: first, end: end });
+    line.lineType = "straight";
+    this.updateConstructionFeedback(hover, [line]);
+  }
+
+  /** 收齐来源后只提交一次构造，边号随来源编号一起保存 */
+  private completeConstructionPicks(kind: ConstructionTool): void {
+    const sources = this.constructionSources(this.constructionPicks);
     this.constructionPicks = [];
-    this.updateConstructionEdges(undefined);
-    this.finishConstruction(sources, kind, edges);
+    this.updateConstructionFeedback();
+    this.finishConstruction(sources.shapes, kind, sources.edges);
   }
 
   /** 完成点选构造，重复交点不写入作品或撤销历史 */
@@ -1274,8 +1890,8 @@ export class BoardCanvas {
     if (this.tool === "coordinate-point" || this.tool === "function" || this.tool === "fit") {
       return;
     }
-    if (isConstructionTool(this.tool)) {
-      this.constructionClick = this.tool;
+    if (isConstructionTool(this.tool) || this.tool === "name-label") {
+      this.toolClick = { tool: this.tool, screen: screen };
       return;
     }
     if (
@@ -1312,7 +1928,7 @@ export class BoardCanvas {
     }
     let start = this.getPosition(event.e);
     let startPointId: string | undefined;
-    if (kind === "line" || kind === "arrow") {
+    if (usesFigureControlPoints(this.tool) || kind === "arrow") {
       const position = this.fabric.getScenePoint(event.e);
       const point = this.findNearbyPoint(position);
       if (point !== undefined) {
@@ -1339,9 +1955,13 @@ export class BoardCanvas {
       }
     }
     if (shape.kind === "point") {
-      this.attachPointAt(shape, this.fabric.getScenePoint(event.e));
-      shape.name = nextPointName(this.document);
-      shape.text = shape.name;
+      const position = this.fabric.getScenePoint(event.e);
+      if (this.freePoint(event.e)) {
+        shape.x = position.x;
+        shape.y = position.y;
+      } else {
+        this.attachPointAt(shape, position);
+      }
     }
     if (shape.kind === "connector") {
       let id = "";
@@ -1368,13 +1988,8 @@ export class BoardCanvas {
   private handlePointerMove(event: TPointerEventInfo<TPointerEvent>): void {
     const gesture = this.gesture;
     if (gesture === null) {
-      if (isConstructionTool(this.tool) && this.tool !== "segment" && !this.spacePressed) {
-        const pick = this.findConstructionPick(this.tool, event.e);
-        if (pick === undefined) {
-          this.updateConstructionEdges(undefined);
-        } else {
-          this.updateConstructionEdges(pick.edge);
-        }
+      if (isConstructionTool(this.tool) && !this.spacePressed) {
+        this.previewConstruction(this.tool, event.e);
         return;
       }
       if (this.tool === "custom-polygon" && this.customVertices.length > 0 && !this.spacePressed) {
@@ -1419,7 +2034,7 @@ export class BoardCanvas {
     }
     let position = this.getPosition(event);
     let endpoint: Shape | undefined;
-    if (gesture.startPointId !== undefined) {
+    if (gesture.startPointId !== undefined || usesFigureControlPoints(this.tool)) {
       const pointer = this.fabric.getScenePoint(event);
       endpoint = this.findNearbyPoint(pointer);
       if (endpoint !== undefined && endpoint.id !== gesture.startPointId) {
@@ -1531,11 +2146,20 @@ export class BoardCanvas {
       }
       return;
     }
-    const construction = this.constructionClick;
-    this.constructionClick = null;
-    if (construction !== null && construction === this.tool) {
-      if (construction === "segment") {
-        this.placeSegmentPoint(this.fabric.getScenePoint(event.e));
+    const click = this.toolClick;
+    this.toolClick = null;
+    if (click !== null && click.tool === this.tool) {
+      const pointer = this.fabric.getViewportPoint(event.e);
+      const travel = Math.hypot(pointer.x - click.screen.x, pointer.y - click.screen.y);
+      if (travel >= CLICK_DISTANCE) {
+        return;
+      }
+      if (click.tool === "name-label") {
+        this.placeNameLabel(event.e);
+      } else if (isPointConstructionTool(click.tool)) {
+        this.placePointConstructionSource(event.e);
+      } else if (click.tool === "segment") {
+        this.placeSegmentPoint(event.e);
       } else {
         this.placeConstructionSource(event.e);
       }
@@ -1622,9 +2246,16 @@ export class BoardCanvas {
       shape.height = object.height;
       object.dispose();
     }
-    this.bindLineToPoints(gesture, shape, endpoint);
+    const controlPlan = createFigureControlPlan(shape, this.tool);
+    if (controlPlan !== undefined && !this.addFigureControlPoints(shape, controlPlan)) {
+      this.cancelGesture();
+      this.callbacks.notify("无法为图形创建控制点");
+      return;
+    }
+    if (shape.kind === "arrow") {
+      this.bindLineToPoints(gesture, shape, endpoint);
+    }
     this.document.shapes.push(shape);
-    addPointLabel(this.document, shape);
     this.selectedIds = [shape.id];
     this.gesture = null;
     this.modificationPending = true;
@@ -1817,6 +2448,16 @@ export class BoardCanvas {
     shape.stroke = this.settings.stroke;
     shape.fill = this.settings.fill;
     shape.layer = this.document.shapes.length;
+    const vertices: BoardPoint[] = [];
+    for (const vertex of shape.points) {
+      vertices.push({ x: shape.x + vertex.x, y: shape.y + vertex.y });
+    }
+    const controlPlan = createCustomPolygonPlan(vertices);
+    if (!this.addFigureControlPoints(shape, controlPlan)) {
+      this.callbacks.notify("无法为多边形创建控制点");
+      this.clearPolygon();
+      return;
+    }
     this.document.shapes.push(shape);
     this.clearPolygon();
     this.selectedIds = [shape.id];
@@ -1832,11 +2473,12 @@ export class BoardCanvas {
     this.blankPanning = false;
     this.host.dataset.panning = "false";
     this.constructionPicks = [];
-    this.updateConstructionEdges(undefined);
-    this.constructionClick = null;
+    this.pointConstructionPicks = [];
+    this.segmentStart = "";
+    this.updateConstructionFeedback();
+    this.toolClick = null;
     this.waitingForClick = false;
     this.finishingClick = false;
-    this.segmentStart = "";
     this.clearPolygon();
     this.clearPen();
     this.rightSelection = null;
@@ -1846,7 +2488,17 @@ export class BoardCanvas {
       this.rebuilding = true;
       this.fabric.endCurrentTransform();
       this.rebuilding = false;
+      // 拖动图形也会移动它的控制点，取消时要一并恢复
+      const movedIds = new Set(this.selectedIds);
       for (const id of this.selectedIds) {
+        const shape = this.originals.get(id);
+        if (shape !== undefined && this.hasFigureControlPoints(shape)) {
+          for (const sourceId of shape.relation.sources) {
+            movedIds.add(sourceId);
+          }
+        }
+      }
+      for (const id of movedIds) {
         const original = this.originals.get(id);
         const shape = findShape(this.document, id);
         if (original !== undefined && shape !== undefined) {
@@ -1901,6 +2553,9 @@ export class BoardCanvas {
 
   /** 在库开始拖动前选中整个逻辑组，首次拖动就能一起移动 */
   private handleBeforePointerDown(event: PointerEvent): void {
+    if (this.stopPointPlayback()) {
+      this.callbacks.selected();
+    }
     this.overlapClick = null;
     if (event.button === 0 && !this.spacePressed) {
       this.clearHold();
@@ -2158,7 +2813,12 @@ export class BoardCanvas {
       start !== null &&
       Math.hypot(event.clientX - start.x, event.clientY - start.y) > HOLD_PAN_TOLERANCE
     ) {
-      this.clearHold();
+      if (isPointConstructionTool(this.tool)) {
+        this.startHoldPan();
+        this.handleHoldMove(event);
+      } else {
+        this.clearHold();
+      }
     }
   }
 
@@ -2171,7 +2831,13 @@ export class BoardCanvas {
     const bounds = this.host.getBoundingClientRect();
     const screen = { x: start.x - bounds.left, y: start.y - bounds.top };
     this.fabric.upperCanvasEl.setPointerCapture(start.pointerId);
-    this.cancelGesture();
+    if (isPointConstructionTool(this.tool)) {
+      this.clearHold();
+      this.toolClick = null;
+      this.feedback.setConstruction([], undefined, []);
+    } else {
+      this.cancelGesture();
+    }
     this.rebuilding = true;
     this.fabric.endCurrentTransform();
     this.fabric.discardActiveObject();
@@ -2327,6 +2993,22 @@ export class BoardCanvas {
       }
     }
     return texts.concat(points, others);
+  }
+
+  /** 点击点或线时请求添加下一个可用字母 */
+  private placeNameLabel(event: TPointerEvent): void {
+    const position = this.fabric.getScenePoint(event);
+    for (const id of this.overlapCandidates(position)) {
+      const shape = findShape(this.document, id);
+      if (shape === undefined || shape.opacity === 0) {
+        continue;
+      }
+      if (canHaveNameLabel(shape)) {
+        this.callbacks.labelShape(shape);
+        return;
+      }
+    }
+    this.callbacks.notify("请点击要标注的点或线");
   }
 
   /** 从右键起点计算正宽高的框选范围 */
@@ -2485,10 +3167,13 @@ export class BoardCanvas {
     this.feedback.setHovered(null);
   }
 
-  /** 指针移出画布时只收起活动边，已落下的顶点可以继续使用 */
+  /** 指针移出画布时收起临时预览，保留用户已经点过的来源 */
   private handlePointerLeave(): void {
     this.clearHover();
-    this.updateConstructionEdges(undefined);
+    this.updateConstructionFeedback();
+    if (isPointConstructionTool(this.tool)) {
+      this.updatePointConstructionFeedback(this.tool);
+    }
     if (this.customVertices.length > 0) {
       this.feedback.setPolygon(this.customVertices, null, false);
     }
@@ -2638,9 +3323,12 @@ export class BoardCanvas {
       const green = Number.parseInt(color.slice(3, 5), 16);
       const blue = Number.parseInt(color.slice(5, 7), 16);
       const brightness = red * 0.2126 + green * 0.7152 + blue * 0.0722;
-      context.fillStyle = GRID_COLOR;
+      const rootStyle = window.getComputedStyle(window.document.documentElement);
+      const gridColor = rootStyle.getPropertyValue("--color-grid-point").trim();
+      const lightGridColor = rootStyle.getPropertyValue("--color-grid-point-light").trim();
+      context.fillStyle = gridColor;
       if (brightness < DARK_BACKGROUND_THRESHOLD) {
-        context.fillStyle = GRID_LIGHT_COLOR;
+        context.fillStyle = lightGridColor;
       }
       const startX = ((this.viewport.x % spacing) + spacing) % spacing;
       const startY = ((this.viewport.y % spacing) + spacing) % spacing;
@@ -2664,8 +3352,10 @@ export class BoardCanvas {
     context.restore();
   }
 
-  /** 从模型恢复画面与选区，框选和控制点由 ActiveSelection 提供 */
+  /** 从模型恢复图形和选区，选中标记由提示层绘制 */
   render(): void {
+    this.stopPointPlayback();
+    this.feedback.setMovingControlPoints([]);
     this.rebuilding = true;
     this.clearHover();
     this.fabric.discardActiveObject();
@@ -2685,6 +3375,8 @@ export class BoardCanvas {
     ordered.sort(compareLayers);
     const locked: LockedObject[] = [];
     for (const shape of ordered) {
+      // 隐藏点不创建画布对象，但仍需快照才能带动关联图形
+      this.originals.set(shape.id, structuredClone(shape));
       if (shape.hidden) {
         continue;
       }
@@ -2697,7 +3389,6 @@ export class BoardCanvas {
       }
       this.objects.set(shape.id, object);
       this.ids.set(object, shape.id);
-      this.originals.set(shape.id, structuredClone(shape));
       this.initialScales.set(shape.id, { x: object.scaleX, y: object.scaleY });
       const center = object.getCenterPoint();
       this.initialCenters.set(shape.id, { x: center.x, y: center.y });

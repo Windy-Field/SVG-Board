@@ -16,7 +16,8 @@ import { updateRelations } from "../src/geometry/geometry";
 import { extendedLinePoints } from "../src/geometry/extended-lines";
 import { snapPosition } from "../src/geometry/snapping";
 import { axisStep } from "../src/canvas/axes";
-import { addPointLabel, nextPointName } from "../src/objects/point-labels";
+import { addPointLabel } from "../src/objects/point-labels";
+import { createPointConstruction } from "../src/geometry/point-construction";
 
 /** 数学坐标正方向、批量格式与输入范围共用同一规则 */
 function testCoordinates(): void {
@@ -32,6 +33,56 @@ function testCoordinates(): void {
   assert.throws(invalid);
 }
 test("批量坐标与坐标转换", testCoordinates);
+
+/** 点构造的线、圆和中点在来源移动后能重新计算 */
+function testPointConstructions(): void {
+  const document = createDocument();
+  const first = createShape("point", { x: 100, y: 100 });
+  const second = createShape("point", { x: 300, y: 100 });
+  const third = createShape("point", { x: 100, y: 300 });
+  document.shapes.push(first, second, third);
+
+  const line = createPointConstruction("linked-segment", [first, second]);
+  const ray = createPointConstruction("linked-ray", [first, second]);
+  const vector = createPointConstruction("vector", [first, second]);
+  const circle = createPointConstruction("linked-circle", [first, second]);
+  const circumcircle = createPointConstruction("circle-through-three", [first, second, third]);
+  const midpoint = createPointConstruction("point-midpoint", [first, second]);
+  const bisector = createPointConstruction("perpendicular-bisector", [first, second]);
+
+  assert.ok(line);
+  assert.ok(ray);
+  assert.ok(vector);
+  assert.ok(circle);
+  assert.ok(circumcircle);
+  assert.ok(midpoint);
+  assert.ok(bisector);
+  assert.equal(line.lineType, "segment");
+  assert.equal(ray.lineType, "ray");
+  assert.equal(vector.kind, "arrow");
+  assert.equal(circle.width, 400);
+  assert.equal(circumcircle.width, Math.hypot(200, 200));
+  assert.equal(midpoint.x, 200);
+  assert.equal(midpoint.y, 100);
+  assert.equal(bisector.lineType, "straight");
+  assert.equal(Math.abs(bisector.width), 0);
+  assert.equal(bisector.height, 200);
+  document.shapes.push(circle, midpoint, bisector, circumcircle, line, ray, vector);
+  second.x = 300;
+  second.y = 300;
+  const invalid = updateRelations(document);
+  assert.equal(invalid.size, 0);
+  assert.equal(midpoint.x, 200);
+  assert.equal(midpoint.y, 200);
+  assert.equal(bisector.width, -200);
+  assert.equal(bisector.height, 200);
+  assert.equal(bisector.x, 300);
+  assert.equal(bisector.y, 100);
+  const restored = parseDocument(JSON.stringify(document));
+  assert.equal(restored.shapes[3].relation.kind, "circle-from-points");
+  assert.equal(restored.shapes[4].relation.kind, "midpoint-from-points");
+}
+test("GeoSketch 风格的点构造关系可联动", testPointConstructions);
 
 /** 缺少任一坐标都应报错，不能借助 Number 的空串转换变成零 */
 function testMissingCoordinate(): void {
@@ -224,28 +275,6 @@ function testScale(): void {
 }
 test("坐标轴动态分度", testScale);
 
-/** 字母用完后按轮次编号，隐藏点和批量候选也保留已经占用的名字 */
-function testPointNames(): void {
-  const document = createDocument();
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-  for (let index = 0; index < 54; index = index + 1) {
-    let expected = alphabet[index % alphabet.length];
-    const round = Math.floor(index / alphabet.length);
-    if (round > 0) {
-      expected = expected + round;
-    }
-    assert.equal(nextPointName(document), expected);
-    const point = createShape("point", { x: index, y: 0 });
-    point.name = expected;
-    point.hidden = true;
-    document.shapes.push(point);
-  }
-  const pending = createShape("point", { x: 0, y: 0 });
-  pending.name = "C2";
-  assert.equal(nextPointName(document, [pending]), "D2");
-}
-test("几何点按字母和轮次分配名字", testPointNames);
-
 /** 坐标轴和曲线交点优先，关闭坐标轴后恢复普通对象与网格吸附 */
 function testAxisSnapping(): void {
   const document = createDocument();
@@ -300,20 +329,24 @@ function testFormulaLabels(): void {
 }
 test("函数与拟合解析式显示", testFormulaLabels);
 
-/** 旧版未生成点名的坐标点读取后补齐文字，再次读取不重复添加 */
+/** 读取旧作品时只迁移已有点文字，原来没有文字的点仍然留空 */
 function testLegacyCoordinateLabel(): void {
   const document = createDocument();
   const point = createShape("point", toCanvasPoint({ x: 2, y: 3 }));
   point.name = "(2, 3)";
   point.coordinatePoint = true;
-  document.shapes.push(point);
+  const named = createShape("point", toCanvasPoint({ x: 4, y: 5 }));
+  named.text = "P";
+  document.shapes.push(point, named);
   const restored = parseDocument(JSON.stringify(document));
-  assert.equal(restored.shapes[0].name, "A");
-  assert.equal(restored.shapes[1].text, "A");
-  assert.equal(restored.shapes[1].relation.sources[0], point.id);
-  assert.equal(parseDocument(JSON.stringify(restored)).shapes.length, 2);
+  assert.equal(restored.shapes[0].name, "(2, 3)");
+  assert.equal(restored.shapes[0].text, "");
+  assert.equal(restored.shapes[2].text, "P");
+  assert.equal(restored.shapes[2].relation.sources[0], named.id);
+  const reopened = parseDocument(JSON.stringify(restored));
+  assert.equal(reopened.shapes.length, 3);
 }
-test("旧坐标点补齐点名且不重复", testLegacyCoordinateLabel);
+test("旧点只迁移已有标签", testLegacyCoordinateLabel);
 
 /** 拖动点时不吸附自己的点名文本，避免新位置被文字外框拉回 */
 function testOwnLabelSnapping(): void {

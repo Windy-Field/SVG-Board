@@ -193,6 +193,19 @@ export function isLine(shape: Shape): boolean {
   return shape.kind === "line" || shape.kind === "arrow" || shape.kind === "connector";
 }
 
+/** 名称标注可附在几何点或线条上 */
+export function canHaveNameLabel(shape: Shape): boolean {
+  return shape.kind === "point" || isLine(shape);
+}
+
+/** 返回点的圆心或线条的中点，作为名称标注的跟随位置 */
+export function nameLabelAnchor(shape: Shape): Point {
+  if (shape.kind === "point") {
+    return { x: shape.x, y: shape.y };
+  }
+  return { x: shape.x + shape.width / 2, y: shape.y + shape.height / 2 };
+}
+
 /** 判断对象是否由其他对象计算得到，避免直接拖动破坏构造关系 */
 export function isDependent(shape: Shape): boolean {
   return shape.relation.kind !== "none";
@@ -243,6 +256,16 @@ export function getRotatedBounds(shape: Shape): Bounds {
 export function moveShape(shape: Shape, offsetX: number, offsetY: number): void {
   shape.x = shape.x + offsetX;
   shape.y = shape.y + offsetY;
+  const relation = shape.relation;
+  // 标签单独移动时也要更新偏移，下一次重算位置才不会跳回原处
+  if (
+    relation.kind === "label" &&
+    relation.offsetX !== undefined &&
+    relation.offsetY !== undefined
+  ) {
+    relation.offsetX = relation.offsetX + offsetX;
+    relation.offsetY = relation.offsetY + offsetY;
+  }
 }
 
 /** 调整模型中的尺寸，具体缩放计算交给渲染库 */

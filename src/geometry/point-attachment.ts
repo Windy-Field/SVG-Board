@@ -8,7 +8,7 @@ import { toCanvasPoint, toMathPoint } from "../math/coordinates";
 import { hasOpenDomain } from "../math/domain";
 import { compileExpression, evaluateExpression } from "../math/expressions";
 import { updateFunctionPath } from "../math/plots";
-import { getLinePoints } from "./geometry";
+import { findConstructionIntersection, getLinePoints } from "./geometry";
 import { outlinePoints } from "./outlines";
 
 // 查找可依附轮廓时，指针与轮廓允许相差的屏幕像素数
@@ -318,14 +318,16 @@ export function attachNewPoint(
   view: Bounds,
   invisible: ReadonlySet<string>
 ): void {
-  let distance = ATTACH_DISTANCE / zoom;
+  const tolerance = ATTACH_DISTANCE / zoom;
+  let distance = tolerance;
+  const lineShapes: Shape[] = [];
   for (const shape of document.shapes) {
     if (shape.hidden || shape.opacity === 0 || invisible.has(shape.id) || !canAttachPoint(shape)) {
       continue;
     }
     const bounds = getRotatedBounds(shape);
     const unbounded = shape.kind === "line" && shape.lineType !== "segment";
-    const padding = distance + shape.strokeWidth / 2;
+    const padding = tolerance + shape.strokeWidth / 2;
     if (
       !unbounded &&
       shape.kind !== "connector" &&
@@ -344,6 +346,9 @@ export function attachNewPoint(
     const gap = Math.hypot(pointer.x - match.position.x, pointer.y - match.position.y);
     // 厚描边也能点中，距离相同时优先后来绘制的对象
     const distanceFromStroke = Math.max(0, gap - shape.strokeWidth / 2);
+    if (shape.kind === "line" && gap <= tolerance) {
+      lineShapes.push(shape);
+    }
     if (distanceFromStroke <= distance) {
       distance = distanceFromStroke;
       point.relation = {
@@ -355,6 +360,53 @@ export function attachNewPoint(
       point.y = match.position.y;
     }
   }
+  attachPointToNearestIntersection(point, pointer, lineShapes, tolerance);
+}
+
+/** 两条可见线段或直线交叉时，让新点优先成为关联交点 */
+function attachPointToNearestIntersection(
+  point: Shape,
+  pointer: Point,
+  lines: Shape[],
+  tolerance: number
+): void {
+  let closestDistance = tolerance;
+  let closest: { first: Shape; second: Shape; position: Point } | undefined;
+  for (let firstIndex = 0; firstIndex < lines.length; firstIndex = firstIndex + 1) {
+    const firstLine = lines[firstIndex];
+    for (
+      let secondIndex = firstIndex + 1;
+      secondIndex < lines.length;
+      secondIndex = secondIndex + 1
+    ) {
+      const secondLine = lines[secondIndex];
+      const position = findConstructionIntersection(
+        firstLine,
+        secondLine,
+        firstLine.lineType === "segment",
+        secondLine.lineType === "segment"
+      );
+      if (position === null) {
+        continue;
+      }
+      const currentDistance = Math.hypot(position.x - pointer.x, position.y - pointer.y);
+      if (currentDistance <= closestDistance) {
+        closestDistance = currentDistance;
+        closest = { first: firstLine, second: secondLine, position: position };
+      }
+    }
+  }
+  if (closest === undefined) {
+    return;
+  }
+  // 交点关系比单线附着更具体，因此覆盖之前找到的单条线关系
+  point.x = closest.position.x;
+  point.y = closest.position.y;
+  point.relation = {
+    kind: "intersection",
+    sources: [closest.first.id, closest.second.id]
+  };
+  point.locked = true;
 }
 
 /** 移动已依附的点，找不到有效位置时保留原来的参数 */

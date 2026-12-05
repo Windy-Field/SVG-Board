@@ -1,4 +1,5 @@
 import type { ConstructionTool, Shape } from "../core/types";
+import { isPointConstructionTool, pointConstructionCount } from "./point-construction";
 
 /** 判断当前是否为需要依次选择来源的几何工具 */
 export function isConstructionTool(value: string): value is ConstructionTool {
@@ -8,7 +9,8 @@ export function isConstructionTool(value: string): value is ConstructionTool {
     value === "intersection" ||
     value === "parallel" ||
     value === "perpendicular" ||
-    value === "bisector"
+    value === "bisector" ||
+    isPointConstructionTool(value)
   );
 }
 
@@ -16,6 +18,9 @@ export function isConstructionTool(value: string): value is ConstructionTool {
 export function constructionSourceCount(kind: ConstructionTool): number {
   if (kind === "midpoint") {
     return 1;
+  }
+  if (isPointConstructionTool(kind)) {
+    return pointConstructionCount(kind);
   }
   return 2;
 }
@@ -30,6 +35,9 @@ export function acceptsConstructionSource(
     if (shape === candidate) {
       return false;
     }
+  }
+  if (isPointConstructionTool(kind)) {
+    return candidate.kind === "point";
   }
   if (kind === "segment") {
     return candidate.kind === "point";
@@ -60,6 +68,9 @@ export function validConstructionSources(
     } else if (shape.kind === "line") {
       lines = lines + 1;
     }
+  }
+  if (isPointConstructionTool(kind)) {
+    return points === pointConstructionCount(kind);
   }
   if (kind === "segment") {
     return points === 2;

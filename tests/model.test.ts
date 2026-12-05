@@ -234,7 +234,7 @@ function testBatchLines(): void {
 }
 test("批量平行线、垂线和中点保留来源", testBatchLines);
 
-/** 一批结果放不下时不留下部分对象或标签 */
+/** 两个中点需要两个空位，放不下整批结果时保留原作品 */
 function testBatchCapacity(): void {
   const board = createDocument();
   const first = createShape("line", { x: 0, y: 0 });
@@ -242,16 +242,20 @@ function testBatchCapacity(): void {
   first.width = 100;
   second.width = 100;
   board.shapes.push(first, second);
-  while (board.shapes.length < MAX_SHAPES - 3) {
+  while (board.shapes.length < MAX_SHAPES - 1) {
     board.shapes.push(createShape("rect", { x: 0, y: 0 }));
   }
   const before = board.shapes.slice();
-  /** 尝试提交需要四个空位的两个中点和点名 */
+  /** 尝试在只剩一个空位时创建两个中点 */
   function createTooMany(): void {
     constructSelection(board, [first, second], "midpoint");
   }
   assert.throws(createTooMany, /对象上限/);
   assert.deepEqual(board.shapes, before);
+  board.shapes.pop();
+  const result = constructSelection(board, [first, second], "midpoint");
+  assert.equal(result.created.length, 2);
+  assert.equal(board.shapes.length, MAX_SHAPES);
 }
 test("超过容量时不提交部分批量构造", testBatchCapacity);
 

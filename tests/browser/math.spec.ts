@@ -131,11 +131,11 @@ async function checkCoordinates(page: Page): Promise<void> {
   await page.getByRole("textbox", { name: "坐标列表" }).fill("0, 0\n2, 3\n-2, 1");
   await page.getByRole("button", { name: "创建", exact: true }).click();
   const created = await saved(page);
-  expect(created.shapes.length).toBe(6);
-  expect(created.shapes[0].name).toBe("A");
-  expect(created.shapes[1].name).toBe("B");
-  expect(created.shapes[2].name).toBe("C");
-  expect(created.shapes[3].text).toBe("A");
+  expect(created.shapes.length).toBe(3);
+  for (const shape of created.shapes) {
+    expect(shape.name).toBe("坐标点");
+    expect(shape.text).toBe("");
+  }
   expect(created.shapes[1].x).toBe(toCanvasPoint({ x: 2, y: 3 }).x);
   const opacity = page.getByRole("slider", { name: "透明度", exact: true });
   await opacity.fill("0.4");
@@ -199,8 +199,12 @@ async function checkFit(page: Page): Promise<void> {
   await page.getByRole("spinbutton", { name: "多项式阶数", exact: true }).fill("2");
   await page.getByRole("button", { name: "创建", exact: true }).click();
   const fitted = await saved(page);
-  expect(fitted.shapes.length).toBe(7);
+  expect(fitted.shapes.length).toBe(4);
   expect(fitted.shapes[3].relation.kind).toBe("fit");
+  for (let index = 0; index < 3; index = index + 1) {
+    expect(fitted.shapes[index].name).toBe("坐标点");
+    expect(fitted.shapes[index].text).toBe("");
+  }
   await page.getByRole("button", { name: "导出", exact: true }).click();
   expect(await page.evaluate(readPreviewLabels)).toContain("y = x^2");
   await page.getByRole("button", { name: "关闭导出", exact: true }).click();
@@ -229,12 +233,21 @@ async function checkLinesAndScale(page: Page): Promise<void> {
   await page.mouse.click(first.x, first.y);
   await page.mouse.click(second.x, second.y);
   const ray = await saved(page);
-  expect(ray.shapes[0].lineType).toBe("ray");
-  expect(ray.shapes[0].x).toBeCloseTo(300, 1);
+  const rayShape = ray.shapes[2];
+  expect(rayShape.kind).toBe("line");
+  expect(rayShape.lineType).toBe("ray");
+  expect(rayShape.x).toBeCloseTo(300, 1);
   await mode(page, "lines", "直线");
   await page.mouse.click(first.x, first.y + 100);
   await page.mouse.click(second.x, second.y + 100);
-  expect((await saved(page)).shapes[1].lineType).toBe("straight");
+  const lineDocument = await saved(page);
+  let straightLineFound = false;
+  for (const shape of lineDocument.shapes) {
+    if (shape.kind === "line" && shape.lineType === "straight") {
+      straightLineFound = true;
+    }
+  }
+  expect(straightLineFound).toBe(true);
   const ruler = page.locator("#canvas-scale");
   const widths: number[] = [];
   for (const label of [
@@ -348,7 +361,7 @@ async function checkPointSnap(page: Page): Promise<void> {
   const borderStart = await screen(page, { x: 300, y: 265 });
   await page.mouse.click(borderStart.x, borderStart.y);
   const withBorder = await saved(page);
-  const borderPoint = withBorder.shapes[4];
+  const borderPoint = withBorder.shapes[3];
   expect(borderPoint.relation.sources).toEqual([rectangle.id]);
   await page.getByRole("button", { name: "选择", exact: true }).click();
   const borderTarget = await screen(page, { x: 245, y: 292 });
@@ -357,15 +370,15 @@ async function checkPointSnap(page: Page): Promise<void> {
   await page.mouse.move(borderTarget.x, borderTarget.y, { steps: 8 });
   await page.mouse.up();
   const movedBorder = await saved(page);
-  expect(movedBorder.shapes[4].x).toBeCloseTo(300, 1);
-  expect(movedBorder.shapes[4].y).toBeCloseTo(292, 1);
+  expect(movedBorder.shapes[3].x).toBeCloseTo(300, 1);
+  expect(movedBorder.shapes[3].y).toBeCloseTo(292, 1);
   await page.keyboard.press("Shift+ArrowUp");
   const nudged = await saved(page);
-  expect(nudged.shapes[4].y).toBeCloseTo(282, 1);
-  expect(nudged.shapes[4].relation.sources).toEqual([rectangle.id]);
+  expect(nudged.shapes[3].y).toBeCloseTo(282, 1);
+  expect(nudged.shapes[3].relation.sources).toEqual([rectangle.id]);
 
   await page.reload();
-  await expect(page.locator("#object-count")).toHaveText("6 个对象");
+  await expect(page.locator("#object-count")).toHaveText("4 个对象");
   await page.locator("#objects-tab").click();
   await page.locator('[data-object-select="' + rectangle.id + '"]').click();
   await page.locator("#properties-tab").click();
@@ -373,8 +386,8 @@ async function checkPointSnap(page: Page): Promise<void> {
   await horizontal.fill("340");
   await horizontal.press("Tab");
   const translated = await saved(page);
-  expect(translated.shapes[4].x).toBeCloseTo(340, 1);
-  expect(translated.shapes[4].y).toBeCloseTo(282, 1);
+  expect(translated.shapes[3].x).toBeCloseTo(340, 1);
+  expect(translated.shapes[3].y).toBeCloseTo(282, 1);
 }
 
 /** 平移时锁标记始终位于直线保存的方向点外框旁，不跟随裁剪边缘 */
@@ -447,13 +460,16 @@ async function checkAxisSnap(page: Page): Promise<void> {
   const first = await saved(page);
   expect(first.shapes[0].x).toBe(600);
   expect(first.shapes[0].y).toBeCloseTo(313, 4);
-  expect(first.shapes[0].name).toBe("A");
+  expect(first.shapes[0].name).toBe("点");
+  expect(first.shapes[0].text).toBe("");
   await page.getByRole("button", { name: "显示坐标轴", exact: true }).click();
   position = await screen(page, { x: 604, y: 227 });
   await page.mouse.click(position.x, position.y);
   const next = await saved(page);
-  expect(next.shapes[2].y).toBe(220);
-  expect(next.shapes[2].name).toBe("B");
+  expect(next.shapes.length).toBe(2);
+  expect(next.shapes[1].y).toBe(220);
+  expect(next.shapes[1].name).toBe("点");
+  expect(next.shapes[1].text).toBe("");
 }
 
 /** 执行批量坐标相关操作 */
@@ -534,4 +550,4 @@ test("空白直接平移与对象绘图长按平移", testPanning);
 test("边框和曲线上的点不会脱离来源且保存后仍联动", testPointSnap);
 test("锁标记平移时保持固定几何位置", testLockPosition);
 test("锁标记随来源点拖动立即更新", testDependentLock);
-test("坐标轴吸附与连续点名及交点图标", testAxisSnap);
+test("坐标轴吸附与无标签几何点及交点图标", testAxisSnap);

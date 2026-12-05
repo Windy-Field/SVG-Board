@@ -8,7 +8,6 @@ import {
   updateRelation,
   updateRelations
 } from "../geometry/geometry";
-import { addPointLabel } from "../objects/point-labels";
 import { validConstructionSources } from "../geometry/construction-tools";
 import { straightOutlineEdges } from "../geometry/outlines";
 
@@ -121,7 +120,7 @@ export function constructSelection(
   }
   return result;
 
-  /** 校验一组来源，暂存构造及其点名，方便整批提交或放弃 */
+  /** 校验一组来源并暂存构造结果，整批成功后再写入作品 */
   function addConstruction(sources: Shape[]): void {
     for (const source of sources) {
       if (invalidSources.has(source.id)) {
@@ -151,21 +150,10 @@ export function constructSelection(
       result.invalid = result.invalid + 1;
       return;
     }
-    let slots = 1;
-    if (shape.kind === "point") {
-      slots = 2;
-    }
-    if (staged.shapes.length + slots > MAX_SHAPES) {
+    if (staged.shapes.length >= MAX_SHAPES) {
       throw new Error("批量构造会超过画板的对象上限，未添加对象");
     }
     staged.shapes.push(shape);
-    const label = addPointLabel(staged, shape);
-    if (label !== null && !canStorePosition(label)) {
-      staged.shapes.pop();
-      staged.shapes.pop();
-      result.invalid = result.invalid + 1;
-      return;
-    }
     result.created.push(shape);
     if (intersection !== null) {
       positions.push(shape);

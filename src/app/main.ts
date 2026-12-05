@@ -19,6 +19,8 @@ import {
   parseSvgSnippetToShapes
 } from "../storage/svg-snippets";
 import { updateRelations } from "../geometry/geometry";
+import { isPointConstructionTool, pointConstructionCount } from "../geometry/point-construction";
+import { TOOL_MODES } from "../ui/tool-definitions";
 import { slideAttachedPoint } from "../geometry/point-attachment";
 import { applyProperty, renderProperties, updateRangeValue } from "../ui/inspector";
 import { renderObjects } from "../ui/object-manager";
@@ -32,14 +34,20 @@ import {
   moveShape
 } from "../core/model";
 import { getDialog, getElement, getInput, isTool, mountInterface } from "../ui/ui";
-import type { BoardDocument, ConstructionTool, Shape, Tool } from "../core/types";
+import type {
+  BoardDocument,
+  ConstructionTool,
+  PointConstructionTool,
+  Shape,
+  Tool
+} from "../core/types";
 import { Archives } from "../storage/archives";
 import { updateTextToolbar } from "../ui/text-toolbar";
 import { updateDescription } from "../ui/description";
 import { setSidebar } from "../ui/motion";
 import { prepareDocument } from "../storage/content";
 import { createFabricShape } from "../canvas/fabric-shapes";
-import { addPointLabel } from "../objects/point-labels";
+import { addOrderedNameLabels, addPointLabel, findNameLabel } from "../objects/point-labels";
 import { detachLabel } from "../objects/shape-labels";
 import { syncLiveEntry } from "./live-entry";
 import { renderArchiveOrder, renderArchivePicker } from "../ui/archive-picker";
@@ -196,7 +204,7 @@ function refreshPanels(): void {
     getElement("selection-count").textContent = "已选择 " + selected.length;
   }
   renderCustomComponents(board.document.symbols);
-  renderProperties(board.document, selected);
+  renderProperties(board.document, selected, board.playingPointId());
   updateDescription(board.document.description, board.settings.readOnly);
   refreshTextToolbar();
   const selection = board.selectedIds.join(",");
@@ -300,6 +308,17 @@ function chooseTool(tool: string): void {
     }
     return;
   }
+  if (tool === "name-label") {
+    chooseNameLabelTool();
+    return;
+  }
+  if (isPointConstructionTool(tool) && board.tool === "select") {
+    const selected = board.getSelectedShapes();
+    if (selected.length > 0) {
+      startPointConstructionFromSelection(tool, selected);
+      return;
+    }
+  }
   board.setTool(tool);
 }
 
@@ -308,34 +327,14 @@ function refreshToolButtons(tool: Tool): void {
   for (const button of document.querySelectorAll("[data-tool]")) {
     button.setAttribute("aria-pressed", String(button.getAttribute("data-tool") === tool));
   }
-  const lines = document.querySelector('[data-tool-group="lines"]');
-  if (
-    lines !== null &&
-    (tool === "line" ||
-      tool === "ray" ||
-      tool === "straight" ||
-      tool === "arrow" ||
-      tool === "connector" ||
-      tool === "curve" ||
-      tool === "pen")
-  ) {
-    lines.setAttribute("aria-pressed", "true");
-  }
-  const text = document.querySelector('[data-tool-group="text"]');
-  if (text !== null && (tool === "text" || tool === "vertical-text")) {
-    text.setAttribute("aria-pressed", "true");
-  }
-  const rectangles = document.querySelector('[data-tool-group="rectangles"]');
-  if (rectangles !== null && (tool === "rect" || tool === "square")) {
-    rectangles.setAttribute("aria-pressed", "true");
-  }
-  const polygons = document.querySelector('[data-tool-group="polygons"]');
-  if (polygons !== null && (tool === "polygon" || tool === "custom-polygon")) {
-    polygons.setAttribute("aria-pressed", "true");
-  }
-  const ellipses = document.querySelector('[data-tool-group="ellipses"]');
-  if (ellipses !== null && (tool === "ellipse" || tool === "circle")) {
-    ellipses.setAttribute("aria-pressed", "true");
+  for (const mode of TOOL_MODES) {
+    if (mode.tool !== tool || mode.group === "") {
+      continue;
+    }
+    const group = document.querySelector('[data-tool-group="' + mode.group + '"]');
+    if (group !== null) {
+      group.setAttribute("aria-pressed", "true");
+    }
   }
   for (const button of document.querySelectorAll('[data-action^="construct-"]')) {
     const method = (button.getAttribute("data-action") || "").replace("construct-", "");
@@ -407,32 +406,62 @@ function editText(id: string): void {
   }
   let text = shape.text;
   if (shape.kind === "point") {
-    for (const candidate of board.document.shapes) {
-      if (
-        candidate.kind === "text" &&
-        candidate.relation.kind === "label" &&
-        candidate.relation.sources[0] === shape.id
-      ) {
-        if (candidate.locked) {
-          return;
-        }
-        id = candidate.id;
-        text = candidate.text;
-        break;
+    const label = findNameLabel(board.document, id);
+    if (label !== undefined) {
+      if (label.locked) {
+        return;
       }
-    }
-    if (id === shape.id && text === "") {
-      text = shape.name;
+      id = label.id;
+      text = label.text;
     }
   }
+  const input = getElement("text-value");
   textTarget = id;
   initialDialogText = text;
-  const input = getElement("text-value");
   if (input instanceof HTMLTextAreaElement) {
     input.value = text;
   }
   getElement("text-error").textContent = "";
   getDialog("text-dialog").showModal();
+}
+
+/** 有选区时直接标注整批对象，否则进入逐个点击的模式 */
+function chooseNameLabelTool(): void {
+  if (board.settings.readOnly) {
+    return;
+  }
+  const wasSelecting = board.tool === "select";
+  const selection = board.getSelectedShapes();
+  board.setTool("name-label");
+  if (wasSelecting && selection.length > 0) {
+    labelShapes(selection);
+    return;
+  }
+  notify("点击点或线添加标注");
+}
+
+/** 从画布接收单个命中的点或线，共用批量标注的字母规则 */
+function labelShape(shape: Shape): void {
+  labelShapes([shape]);
+}
+
+/** 把本次标注作为一次操作保存，整批撤销时也只需一步 */
+function labelShapes(shapes: Shape[]): void {
+  if (board.settings.readOnly) {
+    return;
+  }
+  try {
+    const count = addOrderedNameLabels(board.document, shapes);
+    if (count > 0) {
+      board.render();
+      commit();
+      notify("已添加 " + count + " 个名称标注");
+    } else {
+      notify("没有可添加标注的点或线");
+    }
+  } catch (error) {
+    notify(errorMessage(error));
+  }
 }
 
 /** 提交文字后保留原来的对象关系，按一次操作写入历史 */
@@ -441,26 +470,25 @@ function handleTextSubmit(event: SubmitEvent): void {
   const shape = findShape(board.document, textTarget);
   const input = getElement("text-value");
   const dialog = getDialog("text-dialog");
-  if (
-    board.settings.readOnly ||
-    shape === undefined ||
-    shape.locked ||
-    !(input instanceof HTMLTextAreaElement)
-  ) {
+  if (board.settings.readOnly || shape === undefined || !(input instanceof HTMLTextAreaElement)) {
+    dialog.close();
+    return;
+  }
+  if (shape.locked) {
     dialog.close();
     return;
   }
   let edited = shape;
-  if (shape.kind === "point" || (shape.kind !== "text" && shape.text !== "")) {
+  const needsPointLabel = shape.kind === "point" && input.value !== "";
+  const needsOtherLabel = shape.kind !== "point" && shape.kind !== "text" && shape.text !== "";
+  if (needsPointLabel || needsOtherLabel) {
     if (board.document.shapes.length >= MAX_SHAPES) {
       getElement("text-error").textContent = "对象数量已达上限，无法创建独立标签";
       return;
     }
     let label: Shape | null;
     if (shape.kind === "point") {
-      if (shape.text === "") {
-        shape.text = shape.name;
-      }
+      shape.text = input.value;
       label = addPointLabel(board.document, shape);
     } else {
       label = detachLabel(board.document, shape);
@@ -949,6 +977,15 @@ async function executeAction(action: string): Promise<void> {
     action.startsWith("export-")
   ) {
     await handleExportAction(action, board.document);
+  } else if (action === "point-playback") {
+    const selected = board.getSelectedShapes();
+    if (selected.length === 1) {
+      board.togglePointPlayback(selected[0].id);
+      const button = document.querySelector('[data-action="point-playback"]');
+      if (button instanceof HTMLButtonElement) {
+        button.setAttribute("aria-pressed", String(board.playingPointId() === selected[0].id));
+      }
+    }
   } else if (action === "copy-svg-selection") {
     await copyTextToClipboard(createCleanSvg(board.document, board.selectedIds));
     notify("已复制 SVG 源码");
@@ -1048,6 +1085,20 @@ function getRelationKind(action: string): ConstructionTool {
     return "bisector";
   }
   throw new Error("不支持的构造命令");
+}
+
+/** 选中一组几何点后启动相应构造，已有来源点不会丢失 */
+function startPointConstructionFromSelection(tool: PointConstructionTool, selected: Shape[]): void {
+  const points: Shape[] = [];
+  for (const shape of selected) {
+    if (shape.kind === "point") {
+      points.push(shape);
+    }
+  }
+  board.startPointConstruction(tool, points);
+  if (points.length < pointConstructionCount(tool)) {
+    notify("再选 " + (pointConstructionCount(tool) - points.length) + " 个点");
+  }
 }
 
 /** 执行作用于选区的命令，复制保持原始依赖顺序以便粘贴后通过校验 */
@@ -1465,7 +1516,13 @@ async function handleKeyDown(event: KeyboardEvent): Promise<void> {
         slideAttachedPoint(board.document, shape, target, board.viewBounds());
         continue;
       }
-      if (isDependent(shape)) {
+      if (
+        shape.relation.kind === "label" &&
+        board.selectedIds.includes(shape.relation.sources[0])
+      ) {
+        continue;
+      }
+      if (isDependent(shape) && shape.relation.kind !== "label") {
         shape.relation = { kind: "none", sources: [] };
       }
       moveShape(shape, offset.x, offset.y);
@@ -1563,6 +1620,7 @@ board = new BoardCanvas(getElement("canvas-host"), initial, {
   selected: refreshPanels,
   viewChanged: refreshViewport,
   editText: editText,
+  labelShape: labelShape,
   notify: notify,
   toolChanged: refreshToolButtons,
   symmetryClick: handleSymmetryReferenceClick
@@ -1727,6 +1785,7 @@ function isViewAction(action: string): boolean {
     "copy",
     "copy-svg",
     "copy-svg-selection",
+    "point-playback",
     "export",
     "close-export",
     "export-svg",

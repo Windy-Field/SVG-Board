@@ -7,10 +7,10 @@ import {
   MAX_SHAPES,
   MAX_NAME_LENGTH,
   moveShape,
-  resizeShape
+  resizeShape,
+  SHAPE_LABELS
 } from "./model";
 import type { BoardDocument, ConstructionTool, Shape } from "./types";
-import { nextPointName } from "../objects/point-labels";
 
 // 粘贴副本相对原对象的偏移，单位为画布坐标
 const PASTE_OFFSET = 24;
@@ -200,18 +200,19 @@ export function prepareConstruction(
   let shape = createShape("line", { x: 0, y: 0 });
   if (kind === "segment" && points.length === 2 && selected.length === 2) {
     sources.push(points[0].id, points[1].id);
-    const name = points[0].name + points[1].name;
-    shape.name = name.slice(0, MAX_NAME_LENGTH);
+    shape.name = "两点直线";
+    if (points[0].name !== SHAPE_LABELS.point && points[1].name !== SHAPE_LABELS.point) {
+      const name = points[0].name + points[1].name;
+      shape.name = name.slice(0, MAX_NAME_LENGTH);
+    }
   } else if (kind === "midpoint" && lines.length === 1 && selected.length === 1) {
     shape = createShape("point", { x: 0, y: 0 });
     sources.push(lines[0].id);
-    shape.name = nextPointName(document);
-    shape.text = shape.name;
+    shape.name = "中点";
   } else if (kind === "intersection" && lines.length === 2 && selected.length === 2) {
     shape = createShape("point", { x: 0, y: 0 });
     sources.push(lines[0].id, lines[1].id);
-    shape.name = nextPointName(document);
-    shape.text = shape.name;
+    shape.name = "交点";
   } else if (kind === "bisector" && lines.length === 2 && selected.length === 2) {
     sources.push(lines[0].id, lines[1].id);
     shape.name = "角平分线";

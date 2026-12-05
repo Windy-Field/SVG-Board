@@ -82,7 +82,7 @@ async function runDrawSelect(page: Page): Promise<void> {
   const nextStart = await screenPoint(page, { x: 600, y: 400 });
   const nextEnd = await screenPoint(page, { x: 720, y: 500 });
   await drag(page, nextStart, nextEnd);
-  await expect(page.locator("#object-count")).toHaveText("2 个对象");
+  await expect(page.locator("#object-count")).toHaveText("6 个对象");
   await expect(page.getByRole("button", { name: "矩形", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true"
@@ -91,11 +91,11 @@ async function runDrawSelect(page: Page): Promise<void> {
   const center = await screenPoint(page, { x: 300, y: 270 });
   await drag(page, center, { x: center.x + 50, y: center.y + 35 });
   const moved = await savedDocument(page);
-  expect(moved.shapes.length).toBe(2);
-  expect(moved.shapes[0].x).toBeGreaterThan(first.shapes[0].x + 40);
+  expect(moved.shapes.length).toBe(6);
+  expect(moved.shapes[2].x).toBeGreaterThan(first.shapes[2].x + 40);
   const dragCenter = await screenPoint(page, {
-    x: moved.shapes[0].x + 100,
-    y: moved.shapes[0].y + 70
+    x: moved.shapes[2].x + 100,
+    y: moved.shapes[2].y + 70
   });
   await page.mouse.move(dragCenter.x, dragCenter.y);
   await page.mouse.down();
@@ -104,7 +104,7 @@ async function runDrawSelect(page: Page): Promise<void> {
   await page.mouse.up();
   await page.mouse.click(dragCenter.x, dragCenter.y);
   await expect(page.getByRole("spinbutton", { name: "X", exact: true })).toHaveValue(
-    String(Math.round(moved.shapes[0].x * 100) / 100)
+    String(Math.round(moved.shapes[2].x * 100) / 100)
   );
 }
 

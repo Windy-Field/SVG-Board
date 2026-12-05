@@ -1,12 +1,14 @@
 import Flatten from "@flatten-js/core";
-import { findShape, getBounds, MAX_COORDINATE } from "../core/model";
+import { findShape, getBounds, MAX_COORDINATE, nameLabelAnchor } from "../core/model";
 import type { BoardDocument, Point, Shape } from "../core/types";
 import { updateFittedFunction } from "../math/plots";
 import { straightOutlineEdges } from "./outlines";
+import { isFigureRelation, updateFigureFromPoints } from "./figures-from-points";
 import type { OutlineEdge } from "./outlines";
 import { attachedPointPosition } from "./point-attachment";
 import { updatePathFollowRelation } from "./path-layout";
 import { updateSymmetryShape } from "./shape-transforms";
+import { updatePointConstruction } from "./point-construction";
 
 // 小于此长度时按退化几何处理，单位为画布坐标
 const MIN_LENGTH = 0.000001;
@@ -23,7 +25,11 @@ export const MAX_CONSTRUCTION_LENGTH = MAX_COORDINATE;
 export function isConstructionLine(shape: Shape): boolean {
   const kind = shape.relation.kind;
   return (
-    kind === "segment" || kind === "parallel" || kind === "perpendicular" || kind === "bisector"
+    kind === "segment" ||
+    kind === "parallel" ||
+    kind === "perpendicular" ||
+    kind === "bisector" ||
+    kind === "perpendicular-bisector"
   );
 }
 
@@ -284,6 +290,17 @@ function setConstructionLine(shape: Shape, start: Point, end: Point): void {
 /** 更新一个构造对象，来源缺失或退化时返回 false，不保留错误的可见结果 */
 export function updateRelation(document: BoardDocument, shape: Shape): boolean {
   const relation = shape.relation;
+  if (isFigureRelation(relation.kind)) {
+    const points: Shape[] = [];
+    for (const id of relation.sources) {
+      const source = findShape(document, id);
+      if (source === undefined || source.kind !== "point") {
+        return false;
+      }
+      points.push(source);
+    }
+    return updateFigureFromPoints(shape, points);
+  }
   if (relation.kind === "fit") {
     const sources: Shape[] = [];
     for (const id of relation.sources) {
@@ -328,9 +345,41 @@ export function updateRelation(document: BoardDocument, shape: Shape): boolean {
     if (relation.offsetX === undefined || relation.offsetY === undefined) {
       return false;
     }
-    shape.x = first.x + relation.offsetX;
-    shape.y = first.y + relation.offsetY;
+    const anchor = nameLabelAnchor(first);
+    shape.x = anchor.x + relation.offsetX;
+    shape.y = anchor.y + relation.offsetY;
     return true;
+  }
+  if (relation.kind === "midpoint-from-points" || relation.kind === "perpendicular-bisector") {
+    if (second === undefined) {
+      return false;
+    }
+    const draft = Object.assign({}, shape);
+    if (!updatePointConstruction(draft, first, second)) {
+      return false;
+    }
+    if (relation.kind === "perpendicular-bisector") {
+      const ends = getLinePoints(draft);
+      setConstructionLine(draft, ends[0], ends[1]);
+    }
+    return applyPointConstructionGeometry(shape, draft);
+  }
+  if (relation.kind === "circle-from-points") {
+    if (second === undefined) {
+      return false;
+    }
+    let third: Shape | undefined;
+    if (relation.sources.length === 3) {
+      third = findShape(document, relation.sources[2]);
+      if (third === undefined) {
+        return false;
+      }
+    }
+    const draft = Object.assign({}, shape);
+    if (!updatePointConstruction(draft, first, second, third)) {
+      return false;
+    }
+    return applyPointConstructionGeometry(shape, draft);
   }
   if (relation.kind === "path-follow") {
     return updatePathFollowRelation(shape, first);
@@ -405,6 +454,23 @@ export function updateRelation(document: BoardDocument, shape: Shape): boolean {
     { x: second.x - halfX, y: second.y - halfY },
     { x: second.x + halfX, y: second.y + halfY }
   );
+  return true;
+}
+
+/** 只写入能保存的构造结果，退化时保留上一次有效坐标 */
+function applyPointConstructionGeometry(shape: Shape, draft: Shape): boolean {
+  if (
+    Math.abs(draft.x) > MAX_COORDINATE ||
+    Math.abs(draft.y) > MAX_COORDINATE ||
+    Math.abs(draft.width) > MAX_COORDINATE ||
+    Math.abs(draft.height) > MAX_COORDINATE
+  ) {
+    return false;
+  }
+  shape.x = draft.x;
+  shape.y = draft.y;
+  shape.width = draft.width;
+  shape.height = draft.height;
   return true;
 }
 

@@ -54,15 +54,15 @@ async function runEditorTest(page: Page): Promise<void> {
   await page.mouse.down();
   await page.mouse.move(bounds.x + 320, bounds.y + 260, { steps: 8 });
   await page.mouse.up();
-  await expect(page.locator("#object-count")).toHaveText("1 个对象");
+  await expect(page.locator("#object-count")).toHaveText("3 个对象");
   await page.getByRole("button", { name: "撤销", exact: true }).click();
   await expect(page.locator("#object-count")).toHaveText("0 个对象");
   await page.getByRole("button", { name: "重做", exact: true }).click();
-  await expect(page.locator("#object-count")).toHaveText("1 个对象");
+  await expect(page.locator("#object-count")).toHaveText("3 个对象");
   const saved = await readSavedDocument(page);
   expect(saved).toContain('"kind":"rect"');
   await page.reload();
-  await expect(page.locator("#object-count")).toHaveText("1 个对象");
+  await expect(page.locator("#object-count")).toHaveText("3 个对象");
   await page.getByRole("button", { name: "导出", exact: true }).click();
   await expect(page.getByRole("img", { name: "导出预览" })).toBeVisible();
   const downloadPromise = page.waitForEvent("download");
@@ -73,7 +73,7 @@ async function runEditorTest(page: Page): Promise<void> {
   await download.saveAs(savedPath);
   await page.getByRole("button", { name: "关闭导出", exact: true }).click();
   await page.locator("#file-input").setInputFiles(savedPath);
-  await expect(page.locator("#object-count")).toHaveText("1 个对象");
+  await expect(page.locator("#object-count")).toHaveText("3 个对象");
   await page.getByRole("button", { name: "导出", exact: true }).click();
   const pngPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "导出 PNG", exact: true }).click();

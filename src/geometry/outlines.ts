@@ -273,28 +273,15 @@ export function straightOutlineEdges(shape: Shape): OutlineEdge[] {
   return edges;
 }
 
-/** 返回指定距离内离指针最近的直边编号，忽略没有长度的边 */
-export function nearestOutlineEdge(
-  edges: OutlineEdge[],
-  position: Point,
-  maximumDistance: number
-): number | undefined {
+/** 返回指针到直边的最短距离，零长度的边不能作为来源 */
+export function outlineEdgeDistance(edge: OutlineEdge, position: Point): number {
   const pointer = new Flatten.Point(position.x, position.y);
-  let nearest: number | undefined;
-  let distance = maximumDistance;
-  for (let index = 0; index < edges.length; index = index + 1) {
-    const edge = edges[index];
-    const start = new Flatten.Point(edge.start.x, edge.start.y);
-    const end = new Flatten.Point(edge.end.x, edge.end.y);
-    if (start.equalTo(end)) {
-      continue;
-    }
-    const segment = new Flatten.Segment(start, end);
-    const result = pointer.distanceTo(segment);
-    if (result[0] <= distance) {
-      distance = result[0];
-      nearest = index;
-    }
+  const start = new Flatten.Point(edge.start.x, edge.start.y);
+  const end = new Flatten.Point(edge.end.x, edge.end.y);
+  if (start.equalTo(end)) {
+    return Infinity;
   }
-  return nearest;
+  const segment = new Flatten.Segment(start, end);
+  const result = pointer.distanceTo(segment);
+  return result[0];
 }

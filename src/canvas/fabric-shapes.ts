@@ -397,6 +397,9 @@ export function updateFabricGeometry(
   if (object instanceof Polygon && replacement instanceof Polygon) {
     object.set({ points: replacement.points, pathOffset: replacement.pathOffset });
   }
+  if (object instanceof Ellipse && replacement instanceof Ellipse) {
+    object.set({ rx: replacement.rx, ry: replacement.ry });
+  }
   object.set({
     width: replacement.width,
     height: replacement.height,

@@ -18,6 +18,7 @@ export type Tool =
   | "select"
   | "hand"
   | "vertical-text"
+  | "name-label"
   | "square"
   | "custom-polygon"
   | "circle"
@@ -26,9 +27,24 @@ export type Tool =
   | "pen"
   | "coordinate-point"
   | "fit"
+  | PointConstructionTool
   | ConstructionTool;
+export type PointConstructionTool =
+  | "linked-segment"
+  | "linked-ray"
+  | "vector"
+  | "linked-circle"
+  | "circle-through-three"
+  | "point-midpoint"
+  | "perpendicular-bisector";
 export type ConstructionTool =
-  "segment" | "midpoint" | "intersection" | "parallel" | "perpendicular" | "bisector";
+  | "segment"
+  | "midpoint"
+  | "intersection"
+  | "parallel"
+  | "perpendicular"
+  | "bisector"
+  | PointConstructionTool;
 export type RelationKind =
   | "none"
   | "connector"
@@ -38,6 +54,13 @@ export type RelationKind =
   | "parallel"
   | "perpendicular"
   | "bisector"
+  | "circle-from-points"
+  | "box-from-points"
+  | "square-from-points"
+  | "polygon-from-points"
+  | "regular-polygon-from-points"
+  | "midpoint-from-points"
+  | "perpendicular-bisector"
   | "fit"
   | "point-on-outline"
   | "label"

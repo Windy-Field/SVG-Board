@@ -1,11 +1,38 @@
 import {
-  MAX_PATH_LENGTH,
-  MAX_SHAPES,
+  DEFAULT_BACKGROUND,
+  DEFAULT_BEND_RATIO,
+  DEFAULT_POINT_RADIUS,
+  DEFAULT_POLYGON_SIDES,
+  MAX_ANIMATION_DURATION,
+  MAX_BOARD_SIZE,
   MAX_COORDINATE,
+  MAX_CORNER_RADIUS,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_IDENTIFIER_LENGTH,
+  MAX_LAYER,
+  MAX_NAME_LENGTH,
+  MAX_PAGES,
+  MAX_POLYGON_POINTS,
+  MAX_REGULAR_SIDES,
+  MAX_ROTATION,
+  MAX_SHADOW_BLUR,
+  MAX_SHADOW_OFFSET,
+  MAX_SHAPES,
+  MAX_STROKE_WIDTH,
+  MAX_SYMBOLS,
+  MAX_TEXT_LENGTH,
+  MIN_ANIMATION_DURATION,
+  MIN_BOARD_SIZE,
+  MIN_FONT_SIZE,
+  MIN_POLYGON_SIDES,
+  MIN_POINT_RADIUS,
+  MAX_FONT_SIZE,
+  MAX_POINT_RADIUS,
+  MAX_PATH_LENGTH,
   MIN_ZOOM,
   MAX_ZOOM,
-  MIN_BOARD_SIZE,
-  MAX_BOARD_SIZE
+  MAX_BEND_RATIO,
+  MAX_PATH_NODES
 } from "../core/model";
 import type {
   ArrowHeadKind,
@@ -32,43 +59,10 @@ import { MAX_EXPRESSION_LENGTH } from "../math/expressions";
 import { isFont } from "../ui/fonts";
 import { isRecord } from "../core/validation";
 import { straightOutlineEdges } from "../geometry/outlines";
+import { isFigureRelation } from "../geometry/figures-from-points";
 import { canAttachPoint } from "../geometry/point-attachment";
-import {
-  MIN_POINT_RADIUS,
-  DEFAULT_BEND_RATIO,
-  MAX_IDENTIFIER_LENGTH,
-  MAX_LAYER,
-  MAX_SHADOW_BLUR,
-  MAX_SHADOW_OFFSET,
-  MIN_ANIMATION_DURATION,
-  MAX_ANIMATION_DURATION,
-  MAX_PATH_NODES,
-  MAX_PAGES,
-  MAX_REGULAR_SIDES,
-  MAX_SYMBOLS
-} from "../core/model";
-import { createBoardSettings, createDocument, DEFAULT_BACKGROUND } from "../core/model";
+import { canHaveNameLabel, createBoardSettings, createDocument } from "../core/model";
 import { convertPointLabels } from "../objects/point-labels";
-import {
-  MIN_FONT_SIZE,
-  MAX_FONT_SIZE,
-  DEFAULT_POINT_RADIUS,
-  DEFAULT_POLYGON_SIDES
-} from "../core/model";
-import {
-  MAX_POINT_RADIUS,
-  MAX_CORNER_RADIUS,
-  MIN_POLYGON_SIDES,
-  MAX_POLYGON_POINTS,
-  MAX_BEND_RATIO
-} from "../core/model";
-import {
-  MAX_NAME_LENGTH,
-  MAX_TEXT_LENGTH,
-  MAX_DESCRIPTION_LENGTH,
-  MAX_ROTATION,
-  MAX_STROKE_WIDTH
-} from "../core/model";
 
 // 项目文件大小上限，单位为字节
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -158,15 +152,23 @@ function readShape(value: unknown): Shape {
     relationKind !== "point-on-outline" &&
     relationKind !== "fit" &&
     relationKind !== "bisector" &&
+    relationKind !== "circle-from-points" &&
+    relationKind !== "box-from-points" &&
+    relationKind !== "square-from-points" &&
+    relationKind !== "polygon-from-points" &&
+    relationKind !== "regular-polygon-from-points" &&
+    relationKind !== "midpoint-from-points" &&
+    relationKind !== "perpendicular-bisector" &&
     relationKind !== "path-follow" &&
     relationKind !== "reflect"
   ) {
     throw new Error("文件包含不支持的构造关系");
   }
-  if (
-    !Array.isArray(value.relation.sources) ||
-    value.relation.sources.length > MAX_COORDINATE_POINTS
-  ) {
+  let sourceLimit = MAX_COORDINATE_POINTS;
+  if (relationKind === "polygon-from-points") {
+    sourceLimit = MAX_POLYGON_POINTS;
+  }
+  if (!Array.isArray(value.relation.sources) || value.relation.sources.length > sourceLimit) {
     throw new Error("构造来源数量不正确");
   }
   const sources: string[] = [];
@@ -224,7 +226,8 @@ function readShape(value: unknown): Shape {
     relationKind === "segment" ||
     relationKind === "parallel" ||
     relationKind === "perpendicular" ||
-    relationKind === "bisector"
+    relationKind === "bisector" ||
+    relationKind === "perpendicular-bisector"
   ) {
     if (value.relation.startOffset !== undefined) {
       relation.startOffset = readNumber(
@@ -561,6 +564,11 @@ function validateRelations(shapes: Shape[]): void {
       }
     }
     const relation = shape.relation;
+    if (isFigureRelation(relation.kind)) {
+      validateFigureSources(shape, seen);
+      seen.set(shape.id, shape);
+      continue;
+    }
     let required = 2;
     if (relation.kind === "none") {
       required = 0;
@@ -572,6 +580,12 @@ function validateRelations(shapes: Shape[]): void {
       relation.kind === "path-follow"
     ) {
       required = 1;
+    }
+    if (relation.kind === "circle-from-points") {
+      required = relation.sources.length;
+      if (required !== 2 && required !== 3) {
+        throw new Error("圆需要两个或三个几何点");
+      }
     }
     if (relation.kind === "fit") {
       required = relation.sources.length;
@@ -615,11 +629,42 @@ function validateRelations(shapes: Shape[]): void {
       ) {
         throw new Error("对称需要原图和一条轴线或一个中心点");
       }
-      if (relation.kind === "label" && (first.kind !== "point" || shape.kind !== "text")) {
-        throw new Error("顶点文字需要关联一个点");
+      if (relation.kind === "label" && (!canHaveNameLabel(first) || shape.kind !== "text")) {
+        throw new Error("名称标注需要关联一个点或一条线");
       }
       if (relation.kind === "point-on-outline") {
         validateAttachedPoint(shape, first);
+      }
+      if (
+        (relation.kind === "circle-from-points" ||
+          relation.kind === "midpoint-from-points" ||
+          relation.kind === "perpendicular-bisector") &&
+        (first.kind !== "point" || second === undefined || second.kind !== "point")
+      ) {
+        throw new Error("该构造需要两个几何点");
+      }
+      if (
+        (relation.kind === "circle-from-points" ||
+          relation.kind === "midpoint-from-points" ||
+          relation.kind === "perpendicular-bisector") &&
+        new Set(relation.sources).size !== relation.sources.length
+      ) {
+        throw new Error("两个来源点不能相同");
+      }
+      if (relation.kind === "circle-from-points" && shape.kind !== "ellipse") {
+        throw new Error("点构造圆必须保存为椭圆对象");
+      }
+      if (relation.kind === "midpoint-from-points" && shape.kind !== "point") {
+        throw new Error("两点中点必须保存为几何点");
+      }
+      if (relation.kind === "perpendicular-bisector" && shape.kind !== "line") {
+        throw new Error("垂直平分线必须保存为直线");
+      }
+      if (relation.kind === "circle-from-points" && relation.sources.length === 3) {
+        const third = seen.get(relation.sources[2]);
+        if (third === undefined || third.kind !== "point") {
+          throw new Error("三点圆的来源必须是三个几何点");
+        }
       }
       if (relation.kind === "path-follow") {
         const position = relation.outlinePosition;
@@ -670,6 +715,52 @@ function validateRelations(shapes: Shape[]): void {
       }
     }
     seen.set(shape.id, shape);
+  }
+}
+
+/** 验证点控制的图形类型、来源数量和保存顺序 */
+function validateFigureSources(shape: Shape, seen: Map<string, Shape>): void {
+  const relation = shape.relation;
+  let expected = 2;
+  if (relation.kind === "polygon-from-points") {
+    expected = shape.sides;
+  }
+  const isPolygon =
+    relation.kind === "polygon-from-points" || relation.kind === "regular-polygon-from-points";
+  if (isPolygon && shape.kind !== "polygon") {
+    throw new Error("多边形构造必须保存为多边形对象");
+  }
+  const validBox =
+    relation.kind === "box-from-points" &&
+    (shape.kind === "rect" || shape.kind === "ellipse" || shape.kind === "diamond");
+  const validSquare = relation.kind === "square-from-points" && shape.kind === "rect";
+  if (!isPolygon && !validBox && !validSquare) {
+    throw new Error("对角点构造需要矩形或椭圆");
+  }
+  const unique = new Set(relation.sources);
+  let validSides = true;
+  if (relation.kind === "polygon-from-points") {
+    validSides =
+      shape.sides >= MIN_POLYGON_SIDES &&
+      shape.sides <= MAX_POLYGON_POINTS &&
+      shape.sides === relation.sources.length;
+  }
+  if (relation.kind === "regular-polygon-from-points") {
+    validSides = shape.sides >= MIN_POLYGON_SIDES && shape.sides <= MAX_REGULAR_SIDES;
+  }
+  if (
+    relation.sources.length !== expected ||
+    unique.size !== expected ||
+    shape.rotation !== 0 ||
+    !validSides
+  ) {
+    throw new Error("控制点数量、顺序或图形角度不正确");
+  }
+  for (const id of relation.sources) {
+    const point = seen.get(id);
+    if (point === undefined || point.kind !== "point") {
+      throw new Error("控制点必须先于所控制的图形保存");
+    }
   }
 }
 

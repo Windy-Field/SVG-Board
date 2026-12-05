@@ -260,6 +260,7 @@ function applyNumber(shape: Shape, property: string, value: number): boolean {
   if (
     !fixed &&
     isDependent(shape) &&
+    shape.relation.kind !== "label" &&
     ["x", "y", "width", "height", "rotation"].includes(property)
   ) {
     shape.relation = { kind: "none", sources: [] };
@@ -537,7 +538,11 @@ function renderBoardProperties(document: BoardDocument): string {
 }
 
 /** 用真实对象信息生成属性面板，几何约束对象禁用自由变形 */
-export function renderProperties(document: BoardDocument, selected: Shape[]): void {
+export function renderProperties(
+  document: BoardDocument,
+  selected: Shape[],
+  playingPointId: string
+): void {
   const panel = getElement("properties-panel");
   if (selected.length === 0) {
     panel.innerHTML = renderBoardProperties(document);
@@ -840,8 +845,22 @@ export function renderProperties(document: BoardDocument, selected: Shape[]): vo
     "</div></section>";
   if (isDependent(shape)) {
     let relationship = shape.relation.kind.toString();
-    if (shape.relation.kind === "point-on-outline") {
+    let playbackButton = "";
+    if (shape.relation.kind === "label") {
+      relationship = "跟随点或线";
+    } else if (shape.relation.kind === "point-on-outline") {
       relationship = "沿边框或曲线移动";
+      const pressed = String(playingPointId === shape.id);
+      playbackButton =
+        '<button type="button" class="text-button" data-action="point-playback" aria-pressed="' +
+        pressed +
+        '">演示动点</button>';
+    } else if (shape.relation.kind === "midpoint-from-points") {
+      relationship = "两点中点";
+    } else if (shape.relation.kind === "circle-from-points") {
+      relationship = "由点确定的圆";
+    } else if (shape.relation.kind === "perpendicular-bisector") {
+      relationship = "垂直平分线";
     } else if (shape.relation.kind === "reflect") {
       relationship = "对称构造";
     }
@@ -858,7 +877,9 @@ export function renderProperties(document: BoardDocument, selected: Shape[]): vo
       escapeHtml(relationship) +
       "</p><p>" +
       escapeHtml(names.join("、")) +
-      "</p></section>";
+      "</p>" +
+      playbackButton +
+      "</section>";
   }
   markup = markup + renderSvgCodeSection(document, selected);
   panel.innerHTML = markup;

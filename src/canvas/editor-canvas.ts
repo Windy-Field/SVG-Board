@@ -13,6 +13,16 @@ interface TargetInfo {
 
 /** 保留用户当前选中的重叠对象，文字首次命中时优先于线条 */
 export class EditorCanvas extends Canvas {
+  /** 多选时由画布提示层描亮各成员，保留 Fabric 的组合拖动 */
+  override drawControls(context: CanvasRenderingContext2D): void {
+    const active = this.getActiveObject();
+    if (active instanceof ActiveSelection) {
+      active._renderControls(context);
+      return;
+    }
+    super.drawControls(context);
+  }
+
   /** 判断画笔是否还在绘制，避免空格平移打断笔画 */
   hasBrushStroke(): boolean {
     return this._isCurrentlyDrawing;

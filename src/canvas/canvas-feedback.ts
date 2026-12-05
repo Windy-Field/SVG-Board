@@ -4,6 +4,7 @@ import type { Bounds, PathNode, Point as BoardPoint, Shape } from "../core/types
 import { getRotatedBounds, isLine } from "../core/model";
 import { getLinePoints } from "../geometry/geometry";
 import type { OutlineEdge } from "../geometry/outlines";
+import { drawSelectionOutline } from "./selection-outline";
 
 // 悬停和框选的提示颜色
 const HOVER_COLOR = "#2563eb";
@@ -19,12 +20,22 @@ const LOCK_COLOR = "#475569";
 // 锁标记相对对象右上角的偏移，单位为屏幕像素
 const LOCK_OFFSET_X = -8;
 const LOCK_OFFSET_Y = -18;
+// 结果预览的点半径，单位为屏幕像素
+const CONSTRUCTION_POINT_RADIUS = 7;
+// 结果预览用绿色，与蓝色来源区分
+const CONSTRUCTION_PREVIEW_COLOR = "#2d8a62";
+// 拖动中的控制点半径下限，单位为屏幕像素
+const MOVING_POINT_MIN_RADIUS = 4;
 
 /** 锁标记保存对象与模型，位置不依赖无限线临时裁剪后的外框 */
 export interface LockedObject {
   object: FabricObject;
   shape: Shape;
 }
+
+/** 几何提示显示直边、点或圆，圆半径使用屏幕像素 */
+export type ConstructionMark =
+  OutlineEdge | { point: BoardPoint; radius: number } | { center: BoardPoint; radius: number };
 
 /** 绘制画布提示和绘制草稿，不创建作品对象，也不参与保存与撤销 */
 export class CanvasFeedback {
@@ -38,8 +49,10 @@ export class CanvasFeedback {
   private penNodes: PathNode[] = [];
   private penNext: BoardPoint | null = null;
   private penClosing = false;
-  private constructionEdges: OutlineEdge[] = [];
-  private hoveredEdge: OutlineEdge | undefined;
+  private constructionSources: ConstructionMark[] = [];
+  private constructionHover: ConstructionMark | undefined;
+  private constructionResults: ConstructionMark[] = [];
+  private movingControlPoints: Shape[] = [];
 
   /** 绑定库的绘制事件，在场景绘制后补充鼠标指向提示 */
   constructor(canvas: Canvas) {
@@ -67,6 +80,12 @@ export class CanvasFeedback {
     this.locked = objects;
   }
 
+  /** 更新拖动中的控制点预览，传入空列表会清除预览 */
+  setMovingControlPoints(points: Shape[]): void {
+    this.movingControlPoints = points;
+    this.canvas.requestRenderAll();
+  }
+
   /** 更新多边形已落下的顶点和待落点，传入空顶点列表可清除预览 */
   setPolygon(vertices: BoardPoint[], next: BoardPoint | null, closing: boolean): void {
     this.polygonVertices = vertices;
@@ -83,18 +102,25 @@ export class CanvasFeedback {
     this.canvas.requestRenderAll();
   }
 
-  /** 保存已选直边与光标下的直边，清除时也请求重绘 */
-  setConstructionEdges(edges: OutlineEdge[], hover: OutlineEdge | undefined): void {
+  /** 更新已选来源、下一处可选来源和临时结果，不向作品添加对象 */
+  setConstruction(
+    sources: ConstructionMark[],
+    hover: ConstructionMark | undefined,
+    results: ConstructionMark[]
+  ): void {
     if (
-      edges.length === 0 &&
-      this.constructionEdges.length === 0 &&
+      sources.length === 0 &&
+      this.constructionSources.length === 0 &&
       hover === undefined &&
-      this.hoveredEdge === undefined
+      this.constructionHover === undefined &&
+      results.length === 0 &&
+      this.constructionResults.length === 0
     ) {
       return;
     }
-    this.constructionEdges = edges;
-    this.hoveredEdge = hover;
+    this.constructionSources = sources;
+    this.constructionHover = hover;
+    this.constructionResults = results;
     this.canvas.requestRenderAll();
   }
 
@@ -204,32 +230,57 @@ export class CanvasFeedback {
     context.restore();
   }
 
-  /** 高亮选中的边，用虚线区分尚未点击的边 */
-  private drawConstructionEdges(context: CanvasRenderingContext2D): void {
-    if (this.constructionEdges.length === 0 && this.hoveredEdge === undefined) {
+  /** 已选来源用实线，悬停来源用蓝色虚线，待生成的结果用绿色虚线 */
+  private drawConstruction(context: CanvasRenderingContext2D): void {
+    if (
+      this.constructionSources.length === 0 &&
+      this.constructionHover === undefined &&
+      this.constructionResults.length === 0
+    ) {
       return;
     }
     context.save();
     context.strokeStyle = HOVER_COLOR;
     context.lineWidth = OUTLINE_WIDTH * 2;
     context.beginPath();
-    for (const edge of this.constructionEdges) {
-      this.addEdgePath(context, edge);
+    for (const source of this.constructionSources) {
+      this.addConstructionPath(context, source);
     }
     context.stroke();
-    if (this.hoveredEdge !== undefined) {
-      context.setLineDash(POLYGON_PREVIEW_DASH);
+    context.setLineDash(POLYGON_PREVIEW_DASH);
+    if (this.constructionHover !== undefined) {
       context.beginPath();
-      this.addEdgePath(context, this.hoveredEdge);
+      this.addConstructionPath(context, this.constructionHover);
+      context.stroke();
+    }
+    if (this.constructionResults.length > 0) {
+      context.strokeStyle = CONSTRUCTION_PREVIEW_COLOR;
+      context.beginPath();
+      for (const result of this.constructionResults) {
+        this.addConstructionPath(context, result);
+      }
       context.stroke();
     }
     context.restore();
   }
 
-  /** 将画布坐标中的直边加入当前屏幕路径 */
-  private addEdgePath(context: CanvasRenderingContext2D, edge: OutlineEdge): void {
-    const start = this.screenPoint(edge.start);
-    const end = this.screenPoint(edge.end);
+  /** 把画布坐标转成屏幕路径，点提示至少保留一个容易看见的小圆环 */
+  private addConstructionPath(context: CanvasRenderingContext2D, mark: ConstructionMark): void {
+    if ("center" in mark) {
+      const center = this.screenPoint(mark.center);
+      context.moveTo(center.x + mark.radius, center.y);
+      context.arc(center.x, center.y, mark.radius, 0, Math.PI * 2);
+      return;
+    }
+    if ("point" in mark) {
+      const point = this.screenPoint(mark.point);
+      const radius = Math.max(mark.radius, CONSTRUCTION_POINT_RADIUS);
+      context.moveTo(point.x + radius, point.y);
+      context.arc(point.x, point.y, radius, 0, Math.PI * 2);
+      return;
+    }
+    const start = this.screenPoint(mark.start);
+    const end = this.screenPoint(mark.end);
     context.moveTo(start.x, start.y);
     context.lineTo(end.x, end.y);
   }
@@ -264,16 +315,40 @@ export class CanvasFeedback {
     }
   }
 
-  /** 将对象四角转换为屏幕位置，缩放画布时保持轮廓线宽不变 */
+  /** 按最新作品坐标画控制点，避免多选组继续显示旧位置 */
+  private drawMovingControlPoints(context: CanvasRenderingContext2D): void {
+    if (this.movingControlPoints.length === 0) {
+      return;
+    }
+    const zoom = this.canvas.getZoom();
+    context.save();
+    for (const point of this.movingControlPoints) {
+      const position = this.screenPoint(point);
+      const radius = Math.max(point.pointRadius * zoom, MOVING_POINT_MIN_RADIUS);
+      context.beginPath();
+      context.arc(position.x, position.y, radius, 0, Math.PI * 2);
+      context.fillStyle = point.fill;
+      context.strokeStyle = point.stroke;
+      context.lineWidth = Math.max(point.strokeWidth * zoom, 1);
+      context.globalAlpha = point.opacity;
+      context.fill();
+      context.stroke();
+      context.globalAlpha = 1;
+    }
+    context.restore();
+  }
+
+  /** 在图形层绘制选择、悬停和当前手势的提示 */
   private draw(event: { ctx: CanvasRenderingContext2D }): void {
     // Fabric 仅刷新交互层时也会发出事件，锁标记只和图形画在同一层
     if (event.ctx !== this.canvas.getContext()) {
       return;
     }
     this.drawLocks(event.ctx);
+    this.drawMovingControlPoints(event.ctx);
     this.drawPolygon(event.ctx);
     this.drawPen(event.ctx);
-    this.drawConstructionEdges(event.ctx);
+    this.drawConstruction(event.ctx);
     if (this.marquee !== null) {
       const bounds = this.marquee;
       const start = new Point(bounds.x, bounds.y).transform(this.canvas.viewportTransform);
@@ -286,6 +361,11 @@ export class CanvasFeedback {
       context.strokeRect(start.x, start.y, bounds.width * zoom, bounds.height * zoom);
       context.restore();
     }
+    for (const member of this.canvas.getActiveObjects()) {
+      if (member.visible && member.opacity > 0) {
+        drawSelectionOutline(event.ctx, member, this.canvas.viewportTransform, true);
+      }
+    }
     const object = this.hovered;
     if (object === null || !object.visible || object.canvas !== this.canvas) {
       return;
@@ -293,23 +373,6 @@ export class CanvasFeedback {
     if (this.canvas.getActiveObjects().includes(object)) {
       return;
     }
-    const context = event.ctx;
-    const corners = object.getCoords();
-    context.save();
-    context.strokeStyle = HOVER_COLOR;
-    context.lineWidth = OUTLINE_WIDTH;
-    context.beginPath();
-    for (let index = 0; index < corners.length; index = index + 1) {
-      const corner = new Point(corners[index].x, corners[index].y);
-      const screen = corner.transform(this.canvas.viewportTransform);
-      if (index === 0) {
-        context.moveTo(screen.x, screen.y);
-      } else {
-        context.lineTo(screen.x, screen.y);
-      }
-    }
-    context.closePath();
-    context.stroke();
-    context.restore();
+    drawSelectionOutline(event.ctx, object, this.canvas.viewportTransform, false);
   }
 }

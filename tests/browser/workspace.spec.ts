@@ -352,8 +352,9 @@ async function checkShapes(page: Page): Promise<void> {
   await mode(page, "rectangles", "正方形");
   await drag(page, await screen(page, { x: 200, y: 200 }), await screen(page, { x: 320, y: 200 }));
   let document = await saved(page);
-  expect(document.shapes[0].width).toBeCloseTo(120, 4);
-  expect(document.shapes[0].width).toBeCloseTo(document.shapes[0].height, 4);
+  expect(document.shapes[2].width).toBeCloseTo(120, 4);
+  expect(document.shapes[2].width).toBeCloseTo(document.shapes[2].height, 4);
+  expect(document.shapes[2].relation.kind).toBe("square-from-points");
   await expect(page.locator('[data-tool-group="rectangles"]')).toHaveAttribute(
     "aria-pressed",
     "true"
@@ -363,7 +364,8 @@ async function checkShapes(page: Page): Promise<void> {
   await page.getByRole("button", { name: "开始绘制", exact: true }).click();
   await drag(page, await screen(page, { x: 450, y: 200 }), await screen(page, { x: 600, y: 350 }));
   document = await saved(page);
-  expect(document.shapes[1].points.length).toBe(6);
+  expect(document.shapes[5].points.length).toBe(6);
+  expect(document.shapes[5].relation.kind).toBe("regular-polygon-from-points");
   await mode(page, "polygons", "自定义多边形");
   for (const point of [
     { x: 200, y: 450 },
@@ -375,11 +377,12 @@ async function checkShapes(page: Page): Promise<void> {
   const last = await screen(page, { x: 280, y: 550 });
   await page.mouse.dblclick(last.x, last.y);
   document = await saved(page);
-  expect(document.shapes[2].points.length).toBe(3);
+  expect(document.shapes[9].points.length).toBe(3);
+  expect(document.shapes[9].relation.kind).toBe("polygon-from-points");
   await mode(page, "lines", "贝塞尔曲线");
   await drag(page, await screen(page, { x: 450, y: 450 }), await screen(page, { x: 750, y: 550 }));
   document = await saved(page);
-  const curve = document.shapes[3];
+  const curve = document.shapes[10];
   expect(curve.kind).toBe("curve");
   expect(curve.path).toContain("C");
   await expect(page.locator('[data-tool-group="lines"]')).toHaveAttribute("aria-pressed", "true");
@@ -388,8 +391,8 @@ async function checkShapes(page: Page): Promise<void> {
   const control = await screen(page, { x: 550, y: 450 - bend });
   await drag(page, control, { x: control.x, y: control.y - 50 });
   const changed = await saved(page);
-  expect(changed.shapes[3].path).not.toBe(curve.path);
-  expect(changed.shapes.length).toBe(4);
+  expect(changed.shapes[10].path).not.toBe(curve.path);
+  expect(changed.shapes.length).toBe(11);
   await page.reload();
   await expect(page.locator(".upper-canvas")).toBeVisible();
   /** 刷新后读取已落盘的数据，不要求页面再次执行保存 */
@@ -397,7 +400,7 @@ async function checkShapes(page: Page): Promise<void> {
     return localStorage.getItem("svg-board-document-v1") || "";
   }
   const restored = parseDocument(await page.evaluate(readRestored));
-  expect(restored.shapes[3].path).toBe(changed.shapes[3].path);
+  expect(restored.shapes[10].path).toBe(changed.shapes[10].path);
 }
 
 /** 读取目标附近的蓝色预览或绿色构造线，避免单个像素受抗锯齿影响 */
@@ -440,6 +443,61 @@ async function hasPreviewInk(
   return canvas.evaluate(sample, { position: position, construction: construction });
 }
 
+/** 检查指定屏幕位置是否落在蓝色选中描边上 */
+async function hasSelectionBluePixel(page: Page, position: Point): Promise<boolean> {
+  /** 读取一个屏幕像素，判断它是否来自选中描边 */
+  function sample(canvas: Element, target: Point): boolean {
+    if (!(canvas instanceof HTMLCanvasElement)) {
+      throw new Error("未找到绘图画布");
+    }
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("无法读取画布像素");
+    }
+    const bounds = canvas.getBoundingClientRect();
+    const scale = canvas.width / bounds.width;
+    const left = Math.round((target.x - bounds.x) * scale);
+    const top = Math.round((target.y - bounds.y) * scale);
+    const pixel = context.getImageData(left, top, 1, 1).data;
+    return pixel[2] > 140 && pixel[2] - pixel[0] > 40;
+  }
+
+  return page.locator(".lower-canvas").evaluate(sample, position);
+}
+
+/** 检查屏幕位置附近是否绘制了几何点的深色描边 */
+async function hasControlPointOutline(page: Page, position: Point): Promise<boolean> {
+  /** 在控制点周围检查深色像素，避开中间的线条笔画 */
+  function sample(canvas: Element, target: Point): boolean {
+    if (!(canvas instanceof HTMLCanvasElement)) {
+      throw new Error("未找到绘图画布");
+    }
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("无法读取画布像素");
+    }
+    const bounds = canvas.getBoundingClientRect();
+    const scale = canvas.width / bounds.width;
+    const centerX = Math.round((target.x - bounds.x) * scale);
+    const centerY = Math.round((target.y - bounds.y) * scale);
+    const radius = Math.round(8 * scale);
+    const pixels = context.getImageData(
+      centerX - radius,
+      centerY - radius,
+      radius * 2 + 1,
+      radius * 2 + 1
+    ).data;
+    for (let index = 0; index < pixels.length; index = index + 4) {
+      if (pixels[index] < 100 && pixels[index + 1] < 140 && pixels[index + 2] < 180) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return page.locator(".lower-canvas").evaluate(sample, position);
+}
+
 /** 在不按鼠标时检查活动边，确认草稿可取消，点回起点仅提交一个图形 */
 async function checkPolygonPreview(page: Page): Promise<void> {
   await openBoard(page, createDocument());
@@ -472,8 +530,8 @@ async function checkPolygonPreview(page: Page): Promise<void> {
   await expect.poll(hasPreviewInk.bind(null, page, vertical)).toBe(true);
   await page.mouse.click(first.x + 5, first.y);
   const document = await saved(page);
-  expect(document.shapes.length).toBe(1);
-  expect(document.shapes[0].points.length).toBe(3);
+  expect(document.shapes.length).toBe(4);
+  expect(document.shapes[3].points.length).toBe(3);
   await expect(polygonButton).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "撤销", exact: true }).click();
   await expect(page.locator("#object-count")).toHaveText("0 个对象");
@@ -599,7 +657,7 @@ async function checkArchiveDuplicates(page: Page): Promise<void> {
     return [style.color, style.backgroundColor];
   }
   const palette = await confirm.evaluate(colors);
-  expect(palette).toEqual(["rgb(255, 255, 255)", "rgb(145, 32, 24)"]);
+  expect(palette).toEqual(["rgb(255, 255, 255)", "rgb(134, 27, 18)"]);
   await page.screenshot({ path: testArtifact("delete-hover.png") });
   await page.locator('[data-action="cancel-delete"]').first().click();
 }
@@ -631,6 +689,66 @@ async function checkOverlapsAndPointLabels(page: Page): Promise<void> {
   expect(hidden.shapes[2].hidden).toBe(true);
 }
 
+/** 从文本框组批量标注，检查大小写、逆时针顺序和拖动后的保存 */
+async function checkNameLabels(page: Page): Promise<void> {
+  const document = createDocument();
+  const topPoint = createShape("point", { x: 500, y: 200 });
+  const leftPoint = createShape("point", { x: 300, y: 350 });
+  const bottomPoint = createShape("point", { x: 500, y: 500 });
+  const rightPoint = createShape("point", { x: 700, y: 350 });
+  const topLine = createShape("line", { x: 450, y: 260 });
+  const leftLine = createShape("line", { x: 350, y: 350 });
+  const bottomLine = createShape("line", { x: 450, y: 440 });
+  topLine.width = 100;
+  leftLine.width = 100;
+  bottomLine.width = 100;
+  document.shapes.push(rightPoint, bottomLine, bottomPoint, topLine, leftPoint, leftLine, topPoint);
+  await openBoard(page, document);
+  await page.locator("#objects-tab").click();
+  for (const shape of [bottomPoint, bottomLine, leftPoint, topLine, topPoint, leftLine]) {
+    const row = page.locator('[data-object-select="' + shape.id + '"]');
+    await row.click({ modifiers: ["Control"] });
+  }
+  await mode(page, "text", "名称标注");
+  const labeled = await saved(page);
+  const expected = [topPoint, leftPoint, bottomPoint, topLine, leftLine, bottomLine];
+  const names = ["A", "B", "C", "a", "b", "c"];
+  expect(labeled.shapes.length).toBe(13);
+  for (let index = 0; index < expected.length; index = index + 1) {
+    const label = labeled.shapes[document.shapes.length + index];
+    expect(label.text).toBe(names[index]);
+    expect(label.relation.sources).toEqual([expected[index].id]);
+  }
+
+  // 一次撤销和重做应还原整批标注
+  await page.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(page.locator("#object-count")).toHaveText("7 个对象");
+  await page.getByRole("button", { name: "重做", exact: true }).click();
+  await expect(page.locator("#object-count")).toHaveText("13 个对象");
+  await mode(page, "text", "名称标注");
+  const pointPosition = await screen(page, rightPoint);
+  await page.mouse.click(pointPosition.x, pointPosition.y);
+  const next = await saved(page);
+  expect(next.shapes[13].text).toBe("D");
+  expect(next.shapes[13].relation.sources).toEqual([rightPoint.id]);
+  const linePosition = await screen(page, { x: 500, y: 260 });
+  await page.mouse.click(linePosition.x, linePosition.y);
+  await expect(page.locator("#object-count")).toHaveText("14 个对象");
+
+  await page.getByRole("button", { name: "选择", exact: true }).click();
+  await drag(page, linePosition, { x: linePosition.x + 60, y: linePosition.y + 30 });
+  const moved = await saved(page);
+  expect(moved.shapes[3].x).toBeGreaterThan(topLine.x);
+  expect(moved.shapes[10].x - labeled.shapes[10].x).toBeCloseTo(moved.shapes[3].x - topLine.x, 4);
+  await page.reload();
+  await expect(page.locator("#object-count")).toHaveText("14 个对象");
+}
+
+/** 使用浏览器验证名称标注工具 */
+async function testNameLabels(): Promise<void> {
+  await runBrowser(checkNameLabels);
+}
+
 /** 验证拖动决定文字尺寸、矩形圆角保存和普通图形单击取消 */
 async function checkDrawingSizes(page: Page): Promise<void> {
   await openBoard(page, createDocument());
@@ -647,17 +765,16 @@ async function checkDrawingSizes(page: Page): Promise<void> {
   await radius.fill("24");
   await radius.press("Tab");
   const rectangle = await saved(page);
-  expect(rectangle.shapes[0].cornerRadius).toBe(24);
+  expect(rectangle.shapes[2].cornerRadius).toBe(24);
   await page.getByRole("button", { name: "文字", exact: true }).click();
   await drag(page, await screen(page, { x: 500, y: 400 }), await screen(page, { x: 730, y: 460 }));
   await page.locator("#text-value").fill("自由尺寸");
   await page.getByRole("button", { name: "保存文字", exact: true }).click();
   const text = await saved(page);
-  expect(text.shapes[1].width).toBeCloseTo(230, 2);
-  expect(text.shapes[1].fontSize).toBeGreaterThan(40);
+  expect(text.shapes[3].width).toBeCloseTo(230, 2);
+  expect(text.shapes[3].fontSize).toBeGreaterThan(40);
 }
-
-/** 从存档打开 README 示例，验证图形可编辑且完整居中后再截图 */
+\n/** 从存档打开 README 示例，验证图形可编辑且完整居中后再截图 */
 async function checkWorkspaceScreenshot(page: Page): Promise<void> {
   await page.setViewportSize(WORKSPACE_SCREENSHOT_SIZE);
   await openBoard(page, createDocument());
@@ -798,22 +915,32 @@ async function checkClickPlacement(page: Page): Promise<void> {
   await page.mouse.move(second.x, second.y);
   await page.mouse.click(second.x, second.y);
   const line = await saved(page);
-  expect(line.shapes[0].width).toBeCloseTo(240, 3);
+  expect(line.shapes[0].kind).toBe("point");
+  expect(line.shapes[0].text).toBe("");
+  expect(line.shapes[1].kind).toBe("point");
+  expect(line.shapes[1].text).toBe("");
+  expect(line.shapes[2].relation.sources).toEqual([line.shapes[0].id, line.shapes[1].id]);
+  expect(line.shapes[2].width).toBeCloseTo(240, 3);
   await mode(page, "ellipses", "圆");
   const center = await screen(page, { x: 650, y: 250 });
   const edge = await screen(page, { x: 730, y: 250 });
   await page.mouse.click(center.x, center.y);
   await page.mouse.click(edge.x, edge.y);
   const circle = await saved(page);
-  expect(circle.shapes[1].width).toBeCloseTo(160, 3);
-  expect(circle.shapes[1].height).toBeCloseTo(160, 3);
-  expect(circle.shapes[1].x).toBeCloseTo(570, 3);
+  expect(circle.shapes[5].relation.kind).toBe("circle-from-points");
+  expect(circle.shapes[5].relation.sources).toEqual([circle.shapes[3].id, circle.shapes[4].id]);
+  expect(circle.shapes[5].width).toBeCloseTo(160, 3);
+  expect(circle.shapes[5].height).toBeCloseTo(160, 3);
+  expect(circle.shapes[5].x).toBeCloseTo(570, 3);
   await page.getByRole("button", { name: "几何点", exact: true }).click();
   const pointPosition = await screen(page, { x: 250, y: 450 });
   await page.mouse.click(pointPosition.x, pointPosition.y);
   let document = await saved(page);
-  const point = document.shapes[2];
+  const point = document.shapes[6];
   expect(point.kind).toBe("point");
+  expect(point.name).toBe("点");
+  expect(point.text).toBe("");
+  expect(document.shapes.length).toBe(7);
   expect(point.pointRadius).toBe(5);
   await page.getByRole("button", { name: "两点直线", exact: true }).click();
   await page.mouse.click(pointPosition.x, pointPosition.y);
@@ -823,11 +950,29 @@ async function checkClickPlacement(page: Page): Promise<void> {
   const segment = document.shapes[document.shapes.length - 1];
   expect(segment.relation.kind).toBe("segment");
   expect(segment.relation.sources[0]).toBe(point.id);
+  expect(document.shapes.length).toBe(9);
+  expect(document.shapes[7].name).toBe("点");
+  expect(document.shapes[7].text).toBe("");
   await page.getByRole("button", { name: "选择", exact: true }).click();
   await drag(page, pointPosition, { x: pointPosition.x + 40, y: pointPosition.y });
   const moved = await saved(page);
   const dependent = moved.shapes[moved.shapes.length - 1];
-  expect(dependent.x).toBeCloseTo(moved.shapes[2].x, 3);
+  expect(dependent.x).toBeCloseTo(moved.shapes[6].x, 3);
+
+  // 手动输入的点标签仍可保存为独立对象
+  await page.locator("#objects-tab").click();
+  await page.locator('[data-object-select="' + point.id + '"]').click();
+  await page.locator("#properties-tab").click();
+  await page.getByRole("button", { name: "编辑", exact: true }).click();
+  const labelInput = page.locator("#text-value");
+  await expect(labelInput).toHaveValue("");
+  await labelInput.fill("P");
+  await page.getByRole("button", { name: "保存文字", exact: true }).click();
+  const labeled = await saved(page);
+  const label = labeled.shapes[9];
+  expect(label.text).toBe("P");
+  expect(label.relation.kind).toBe("label");
+  expect(label.relation.sources).toEqual([point.id]);
 }
 
 /** 线段与箭头两端落在现有点上时，点移动后对象应跟随更新 */
@@ -1274,6 +1419,10 @@ async function checkConstructionMethods(page: Page): Promise<void> {
       if (shape.relation.kind === item.kind) {
         found = true;
         expect(shape.locked).toBe(true);
+        if (shape.kind === "point") {
+          expect(shape.name).toBe(item.label);
+          expect(shape.text).toBe("");
+        }
       }
     }
     expect(found, item.label).toBe(true);
@@ -1284,8 +1433,348 @@ async function checkConstructionMethods(page: Page): Promise<void> {
   const before = await saved(page);
   await page.getByRole("button", { name: "中点", exact: true }).click();
   const constructed = await saved(page);
-  expect(constructed.shapes.length).toBe(before.shapes.length + 2);
+  expect(constructed.shapes.length).toBe(before.shapes.length + 1);
 }
+
+/** 用画布像素检查来源提示和结果草稿，并确认预览不会保存 */
+async function checkConstructionPreview(page: Page): Promise<void> {
+  const document = createDocument();
+  const first = createShape("point", { x: 200, y: 180 });
+  const second = createShape("point", { x: 560, y: 180 });
+  const line = createShape("line", { x: 200, y: 350 });
+  line.width = 400;
+  document.shapes.push(first, second, line);
+  await openBoard(page, document);
+  const midpoint = page.getByRole("button", { name: "中点", exact: true });
+  const source = await screen(page, { x: 260, y: 350 });
+  const result = await screen(page, { x: 400, y: 350 });
+
+  // 悬停前后只改变像素，不改变作品或撤销记录
+  await midpoint.click();
+  await page.mouse.move(source.x, source.y);
+  await expect.poll(hasPreviewInk.bind(null, page, source)).toBe(true);
+  await expect.poll(hasPreviewInk.bind(null, page, result, true)).toBe(true);
+  await expect(page.getByRole("button", { name: "撤销", exact: true })).toBeDisabled();
+  expect((await saved(page)).shapes.length).toBe(3);
+  await page.mouse.move(2, 2);
+  await expect.poll(hasPreviewInk.bind(null, page, source)).toBe(false);
+  await expect.poll(hasPreviewInk.bind(null, page, result, true)).toBe(false);
+
+  const construction = page.getByRole("button", { name: "两点直线", exact: true });
+  await construction.click();
+  const start = await screen(page, first);
+  const end = await screen(page, second);
+  const middle = await screen(page, { x: 380, y: 180 });
+  await page.mouse.click(start.x, start.y);
+  await page.mouse.move(end.x, end.y);
+  await expect.poll(hasPreviewInk.bind(null, page, middle, true)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect.poll(hasPreviewInk.bind(null, page, middle, true)).toBe(false);
+  expect((await saved(page)).shapes.length).toBe(3);
+
+  await construction.click();
+  await page.mouse.click(start.x, start.y);
+  await page.mouse.click(end.x, end.y);
+  const restored = await saved(page);
+  expect(restored.shapes.length).toBe(4);
+  expect(restored.shapes[3].relation.sources).toEqual([first.id, second.id]);
+  expect(restored.shapes[3].locked).toBe(true);
+}
+
+/** Alt 临时跳过点的吸附，松开后下一次落点继续吸附网格 */
+async function checkTemporarySnapBypass(page: Page): Promise<void> {
+  await openBoard(page, createDocument());
+  const snap = page.getByRole("button", { name: "自动吸附", exact: true });
+  await snap.click();
+  await page.getByRole("button", { name: "几何点", exact: true }).click();
+  const free = { x: GRID_SIZE * 12 + 9, y: GRID_SIZE * 10 + 7 };
+  const aligned = { x: GRID_SIZE * 22, y: GRID_SIZE * 16 };
+  const first = await screen(page, free);
+  const second = await screen(page, { x: aligned.x + 5, y: aligned.y + 4 });
+  await page.keyboard.down("Alt");
+  await page.mouse.click(first.x, first.y);
+  await page.keyboard.up("Alt");
+  await page.mouse.click(second.x, second.y);
+  const restored = await saved(page);
+  if (restored.settings === undefined) {
+    throw new Error("没有读取到作品的吸附设置");
+  }
+  expect(restored.settings.snap).toBe(true);
+  expect(Math.abs(restored.shapes[0].x - free.x)).toBeLessThan(2);
+  expect(Math.abs(restored.shapes[0].y - free.y)).toBeLessThan(2);
+  expect(restored.shapes[1].x).toBe(aligned.x);
+  expect(restored.shapes[1].y).toBe(aligned.y);
+}
+
+/** 两点工具自动取附近的线交点，并让构造线随来源点移动 */
+async function checkLinkedGeometryTools(page: Page): Promise<void> {
+  const document = createDocument();
+  const left = createShape("line", { x: 200, y: 240 });
+  left.width = 240;
+  const right = createShape("line", { x: 320, y: 120 });
+  right.height = 240;
+  const pointA = createShape("point", { x: 600, y: 180 });
+  const pointB = createShape("point", { x: 800, y: 180 });
+  document.shapes.push(left, right, pointA, pointB);
+  await openBoard(page, document);
+  await page.getByRole("button", { name: "几何点", exact: true }).click();
+  const crossing = await screen(page, { x: 320, y: 240 });
+  await page.mouse.click(crossing.x, crossing.y);
+  const savedDocument = await saved(page);
+  const intersection = savedDocument.shapes[4];
+  expect(intersection.kind).toBe("point");
+  expect(intersection.relation.kind).toBe("intersection");
+
+  await mode(page, "lines", "两点线段");
+  const first = await screen(page, pointA);
+  const second = await screen(page, pointB);
+  await page.mouse.click(first.x, first.y);
+  await page.mouse.click(second.x, second.y);
+  let linked = await saved(page);
+  const line = linked.shapes[linked.shapes.length - 1];
+  expect(line.relation.kind).toBe("segment");
+  expect(line.relation.sources).toEqual([pointA.id, pointB.id]);
+  expect(line.lineType).toBe("segment");
+  expect(line.locked).toBe(true);
+
+  await page.getByRole("button", { name: "选择", exact: true }).click();
+  const start = await screen(page, pointA);
+  const stop = await screen(page, { x: 650, y: 180 });
+  await drag(page, start, stop);
+  linked = await saved(page);
+  const movedLine = linked.shapes[linked.shapes.length - 1];
+  expect(Math.abs(movedLine.x - 650)).toBeLessThan(2);
+}
+
+/** 三点圆和中点都按点关联保存，来源移动时同步更新 */
+async function checkCircleAndMidpointTools(page: Page): Promise<void> {
+  const document = createDocument();
+  const pointA = createShape("point", { x: 200, y: 200 });
+  const pointB = createShape("point", { x: 400, y: 200 });
+  const pointC = createShape("point", { x: 200, y: 400 });
+  document.shapes.push(pointA, pointB, pointC);
+  await openBoard(page, document);
+
+  await mode(page, "points", "两点中点");
+  let position = await screen(page, pointA);
+  await page.mouse.click(position.x, position.y);
+  position = await screen(page, pointB);
+  await page.mouse.click(position.x, position.y);
+  let savedDocument = await saved(page);
+  const midpoint = savedDocument.shapes[3];
+  expect(midpoint.relation.kind).toBe("midpoint-from-points");
+  expect(midpoint.kind).toBe("point");
+  expect(midpoint.name).toBe("中点");
+  expect(midpoint.text).toBe("");
+  expect(savedDocument.shapes.length).toBe(4);
+
+  await mode(page, "ellipses", "过三点画圆");
+  position = await screen(page, pointA);
+  await page.mouse.click(position.x, position.y);
+  position = await screen(page, pointB);
+  await page.mouse.click(position.x, position.y);
+  position = await screen(page, pointC);
+  await page.mouse.click(position.x, position.y);
+  savedDocument = await saved(page);
+  const circle = savedDocument.shapes[savedDocument.shapes.length - 1];
+  expect(circle.relation.kind).toBe("circle-from-points");
+  expect(circle.relation.sources).toEqual([pointA.id, pointB.id, pointC.id]);
+  expect(circle.kind).toBe("ellipse");
+}
+
+/** 多选标记贴合图形轮廓，两个对象之间没有选区边框 */
+async function checkSelectionOutlines(page: Page): Promise<void> {
+  const document = createDocument();
+  const line = createShape("line", { x: 200, y: 200 });
+  line.width = 160;
+  line.height = 160;
+  const ellipse = createShape("ellipse", { x: 480, y: 200 });
+  ellipse.width = 160;
+  ellipse.height = 120;
+  const point = createShape("point", { x: 800, y: 220 });
+  document.shapes.push(line, ellipse, point);
+  await openBoard(page, document);
+  const lineCenter = await screen(page, { x: 280, y: 280 });
+  const ellipseCenter = await screen(page, { x: 560, y: 260 });
+  const dot = await screen(page, point);
+  await page.mouse.click(lineCenter.x, lineCenter.y);
+  await page.keyboard.down("Control");
+  await page.mouse.click(ellipseCenter.x, ellipseCenter.y);
+  await page.mouse.click(dot.x, dot.y);
+  await page.keyboard.up("Control");
+  await expect(page.locator("#selection-count")).toHaveText("已选择 3");
+  const ellipseEdge = await screen(page, { x: 560, y: 200 });
+  const ellipseCorner = await screen(page, { x: 480, y: 200 });
+  const gap = await screen(page, { x: 420, y: 200 });
+  const lineBoundsCorner = await screen(page, { x: 200, y: 360 });
+  const zoom = Number(await page.locator("#canvas-host").getAttribute("data-zoom"));
+  const ring = { x: dot.x + (point.pointRadius + point.strokeWidth / 2) * zoom + 3, y: dot.y };
+  await expect.poll(hasPreviewInk.bind(null, page, lineCenter)).toBe(true);
+  await expect.poll(hasPreviewInk.bind(null, page, ellipseEdge)).toBe(true);
+  await expect.poll(hasPreviewInk.bind(null, page, ring)).toBe(true);
+  expect(await hasPreviewInk(page, ellipseCorner)).toBe(false);
+  expect(await hasPreviewInk(page, gap)).toBe(false);
+  expect(await hasPreviewInk(page, lineBoundsCorner)).toBe(false);
+  await page.screenshot({ path: testArtifact("geometry-selection.png") });
+}
+
+/** 检查选中提示的像素位置 */
+async function testSelectionOutlines(): Promise<void> {
+  await runBrowser(checkSelectionOutlines);
+}
+
+/** 选中线的轮廓比悬停线更粗，放大时也维持固定屏幕宽度 */
+async function checkSelectedOutlineIsThicker(page: Page): Promise<void> {
+  const document = createDocument();
+  const line = createShape("line", { x: 300, y: 300 });
+  line.width = 300;
+  document.shapes.push(line);
+  await openBoard(page, document);
+  const middle = await screen(page, { x: 450, y: 300 });
+  await page.mouse.click(middle.x, middle.y);
+  const outsideThinOutline = { x: middle.x, y: middle.y + 1 };
+  await expect.poll(hasSelectionBluePixel.bind(null, page, outsideThinOutline)).toBe(true);
+
+  await page.keyboard.press("Escape");
+  await page.mouse.move(middle.x, middle.y);
+  await expect.poll(hasSelectionBluePixel.bind(null, page, outsideThinOutline)).toBe(false);
+}
+
+/** 检查选中描边和悬停描边的宽度差异 */
+async function testSelectedOutlineIsThicker(): Promise<void> {
+  await runBrowser(checkSelectedOutlineIsThicker);
+}
+
+/** 拖动直线或矩形的无字母控制点时更新图形，并保留存档关系 */
+async function checkFigureControlPoints(page: Page): Promise<void> {
+  await openBoard(page, createDocument());
+  await page.getByRole("button", { name: "矩形", exact: true }).click();
+  await drag(page, await screen(page, { x: 200, y: 200 }), await screen(page, { x: 360, y: 340 }));
+  let document = await saved(page);
+  const firstControl = document.shapes[0];
+  const rectangle = document.shapes[2];
+  expect(firstControl.kind).toBe("point");
+  expect(firstControl.name).toBe("控制点");
+  expect(firstControl.text).toBe("");
+  expect(rectangle.relation.sources).toEqual([document.shapes[0].id, document.shapes[1].id]);
+
+  await page.getByRole("button", { name: "选择", exact: true }).click();
+  const controlPosition = await screen(page, firstControl);
+  await drag(page, controlPosition, { x: controlPosition.x - 40, y: controlPosition.y - 20 });
+  document = await saved(page);
+  expect(document.shapes[2].x).toBeLessThan(rectangle.x);
+  expect(document.shapes[2].relation.sources).toEqual(rectangle.relation.sources);
+
+  await page.reload();
+  /** 直接读取已落盘内容，不依赖重载后的状态提示 */
+  function readStoredDocument(): string {
+    return localStorage.getItem("svg-board-document-v1") || "";
+  }
+  document = parseDocument(await page.evaluate(readStoredDocument));
+  expect(document.shapes[2].relation.kind).toBe("box-from-points");
+  expect(document.shapes[2].relation.sources).toEqual(rectangle.relation.sources);
+
+  await page.locator("#objects-tab").click();
+  await page.locator('[data-visibility="' + firstControl.id + '"]').click();
+  document = await saved(page);
+  expect(document.shapes[0].hidden).toBe(true);
+  await page.locator("#properties-tab").click();
+  const rectangleBeforeHiddenDrag = document.shapes[2];
+  const hiddenControlBeforeDrag = document.shapes[0];
+  const rectangleCenter = await screen(page, {
+    x: rectangleBeforeHiddenDrag.x + rectangleBeforeHiddenDrag.width / 2,
+    y: rectangleBeforeHiddenDrag.y + rectangleBeforeHiddenDrag.height / 2
+  });
+  await page.mouse.click(rectangleCenter.x, rectangleCenter.y);
+  await expect(page.locator("#selection-count")).toHaveText("已选择 1");
+  await drag(page, rectangleCenter, {
+    x: rectangleCenter.x + 30,
+    y: rectangleCenter.y + 20
+  });
+  document = await saved(page);
+  expect(document.shapes[0].hidden).toBe(true);
+  expect(document.shapes[2].relation.sources).toEqual(rectangle.relation.sources);
+  const rectangleMoveX = document.shapes[2].x - rectangleBeforeHiddenDrag.x;
+  const controlMoveX = document.shapes[0].x - hiddenControlBeforeDrag.x;
+  expect(Math.abs(rectangleMoveX)).toBeGreaterThan(10);
+  expect(controlMoveX).toBeCloseTo(rectangleMoveX, 4);
+
+  await page.getByRole("button", { name: "线段", exact: true }).click();
+  const lineStart = await screen(page, { x: 500, y: 200 });
+  const lineEnd = await screen(page, { x: 700, y: 300 });
+  await drag(page, lineStart, lineEnd);
+  document = await saved(page);
+  const line = document.shapes[document.shapes.length - 1];
+  const lineEndControl = document.shapes[document.shapes.length - 2];
+  const lineStartControl = document.shapes[document.shapes.length - 3];
+  expect(line.relation.kind).toBe("segment");
+  expect(line.relation.sources).toEqual([lineStartControl.id, lineEndControl.id]);
+  expect(line.locked).toBe(false);
+  expect(lineEndControl.kind).toBe("point");
+  expect(lineEndControl.text).toBe("");
+  const originalWidth = line.width;
+
+  await page.getByRole("button", { name: "选择", exact: true }).click();
+  const lineMiddle = await screen(page, { x: 600, y: 250 });
+  await page.mouse.click(lineMiddle.x, lineMiddle.y);
+  await expect(page.locator("#selection-count")).toHaveText("已选择 1");
+  const lineEndPosition = await screen(page, lineEndControl);
+  await page.mouse.move(lineMiddle.x, lineMiddle.y);
+  await page.mouse.down();
+  await page.mouse.move(lineMiddle.x + 40, lineMiddle.y + 20, { steps: 8 });
+  const movedOutlineSample = { x: lineEndPosition.x + 40, y: lineEndPosition.y + 20 };
+  await expect(page.locator("#canvas-host")).toHaveAttribute("data-panning", "false");
+  await expect.poll(hasControlPointOutline.bind(null, page, movedOutlineSample)).toBe(true);
+  await page.mouse.up();
+  document = await saved(page);
+  const movedLineStart = document.shapes[document.shapes.length - 3];
+  const movedLineEnd = document.shapes[document.shapes.length - 2];
+  const movedLine = document.shapes[document.shapes.length - 1];
+  expect(movedLine.relation.sources).toEqual([movedLineStart.id, movedLineEnd.id]);
+  expect(movedLine.x).toBeCloseTo(movedLineStart.x, 4);
+  expect(movedLine.y).toBeCloseTo(movedLineStart.y, 4);
+  expect(movedLine.x + movedLine.width).toBeCloseTo(movedLineEnd.x, 4);
+  expect(movedLine.y + movedLine.height).toBeCloseTo(movedLineEnd.y, 4);
+
+  const endPosition = await screen(page, movedLineEnd);
+  await drag(page, endPosition, { x: endPosition.x + 40, y: endPosition.y + 20 });
+  document = await saved(page);
+  expect(document.shapes[document.shapes.length - 1].width).toBeGreaterThan(originalWidth);
+}
+
+/** 检查控制点能驱动直线和矩形并保存在作品中 */
+async function testFigureControlPoints(): Promise<void> {
+  await runBrowser(checkFigureControlPoints);
+}
+
+/** 动点演示带动构造线，停止后恢复画面和原有存档 */
+async function checkPointPlayback(page: Page): Promise<void> {
+  const document = createDocument();
+  const track = createShape("line", { x: 200, y: 300 });
+  track.width = 400;
+  const point = createShape("point", { x: 200, y: 300 });
+  point.relation = { kind: "point-on-outline", sources: [track.id], outlinePosition: 0 };
+  const anchor = createShape("point", { x: 200, y: 100 });
+  document.shapes.push(track, point, anchor);
+  const line = constructShape(document, [point, anchor], "segment");
+  line.lineType = "segment";
+  await openBoard(page, document);
+  const original = await saved(page);
+  const pointScreen = await screen(page, point);
+  await page.mouse.click(pointScreen.x, pointScreen.y);
+  const play = page.getByRole("button", { name: "演示动点", exact: true });
+  await expect(play).toBeVisible();
+  await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  const position = await screen(page, { x: 260, y: 200 });
+  await expect.poll(hasPreviewInk.bind(null, page, position, true)).toBe(true);
+  expect((await saved(page)).shapes).toEqual(original.shapes);
+  await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(hasPreviewInk.bind(null, page, position, true)).toBe(false);
+  expect((await saved(page)).shapes).toEqual(original.shapes);
+}
+
 /** 主题选择留在浏览器中，并且不改画板自己的背景设置 */
 async function checkThemeToggle(page: Page): Promise<void> {
   const document = createDocument();
@@ -1327,6 +1816,10 @@ async function testThemeToggle(): Promise<void> {
   await runBrowser(checkThemeToggle);
 }
 
+/** 检查动点播放和停止时的画面与存档 */
+async function testPointPlayback(): Promise<void> {
+  await runBrowser(checkPointPlayback);
+}
 
 /** 从整图选区生成各边中点，撤销后用矩形和补选的点批量作垂线 */
 async function checkWholeShapeConstruction(page: Page): Promise<void> {
@@ -1415,13 +1908,14 @@ async function checkImportedEdges(page: Page): Promise<void> {
   const constructed = await saved(page);
   const intersection = constructed.shapes[1];
   expect(intersection.locked).toBe(true);
+  expect(intersection.text).toBe("");
   expect(intersection.relation.sources).toEqual([frame.id, frame.id]);
   expect(intersection.relation.sourceEdges).toEqual([0, 3]);
   expect(intersection.x).toBeCloseTo(frame.x, 4);
   expect(intersection.y).toBeCloseTo(frame.y, 4);
 
   await page.reload();
-  await expect(page.locator("#object-count")).toHaveText("3 个对象");
+  await expect(page.locator("#object-count")).toHaveText("2 个对象");
   await page.locator("#objects-tab").click();
   const source = page.locator('[data-object-select="' + frame.id + '"]');
   await source.click();
@@ -1679,6 +2173,26 @@ async function testImportedEdges(): Promise<void> {
   await runBrowser(checkImportedEdges);
 }
 
+/** 在浏览器验证构造反馈、取消和提交 */
+async function testConstructionPreview(): Promise<void> {
+  await runBrowser(checkConstructionPreview);
+}
+
+/** 在浏览器验证临时吸附和存档的吸附开关相互独立 */
+async function testTemporarySnapBypass(): Promise<void> {
+  await runBrowser(checkTemporarySnapBypass);
+}
+
+/** 验证两点构造会吸到已有线的交点，并跟随来源点移动 */
+async function testLinkedGeometryTools(): Promise<void> {
+  await runBrowser(checkLinkedGeometryTools);
+}
+
+/** 验证中点与三点圆按点来源保存并能恢复 */
+async function testCircleAndMidpointTools(): Promise<void> {
+  await runBrowser(checkCircleAndMidpointTools);
+}
+
 /** 用浏览器检查先选整图的批量构造和补选来源 */
 async function testWholeShapeConstruction(): Promise<void> {
   await runBrowser(checkWholeShapeConstruction);
@@ -1788,9 +2302,11 @@ async function checkBatchConstruction(page: Page): Promise<void> {
     const row = page.locator('[data-object-select="' + line.id + '"]');
     await row.click({ modifiers: ["Control"] });
   }
-  const intersect = page.getByRole("button", { name: "交点", exact: true });
+  const intersect = page.locator('[data-action="construct-intersection"]');
   await intersect.click();
-  expect((await saved(page)).shapes.length).toBe(6);
+  const withIntersection = await saved(page);
+  expect(withIntersection.shapes.length).toBe(5);
+  expect(withIntersection.shapes[4].text).toBe("");
   await page.locator('[data-object-select="' + horizontal.id + '"]').click();
   await page
     .locator('[data-object-select="' + vertical.id + '"]')
@@ -1803,9 +2319,9 @@ async function checkBatchConstruction(page: Page): Promise<void> {
   }
   await page.getByRole("button", { name: "垂线", exact: true }).click();
   await expect(page.locator("#message")).toHaveText("已创建 4 个构造对象");
-  expect((await saved(page)).shapes.length).toBe(10);
+  expect((await saved(page)).shapes.length).toBe(9);
   await page.getByRole("button", { name: "撤销", exact: true }).click();
-  expect((await saved(page)).shapes.length).toBe(6);
+  expect((await saved(page)).shapes.length).toBe(5);
 }
 
 /** 用浏览器验证原生退出提示和取消后的保存 */
@@ -2168,6 +2684,7 @@ test("浮动文字配置说明净化与侧栏扩展", testTextAndDescription);
 test("折线中段调整与撤销", testBend);
 test("存档去重标题单行与删除悬停颜色", testArchiveDuplicates);
 test("重叠轮换与点名移动隐藏", testOverlapsAndPointLabels);
+test("文字工具按逆时针批量标注点和线", testNameLabels);
 test("拖动决定尺寸且矩形圆角保存", testDrawingSizes);
 test("微程序流程图居中截图", testWorkspaceScreenshot);
 test("旧浏览器存档补入微程序流程图且不会重复添加", testMicroprogramArchive);
@@ -2184,6 +2701,14 @@ test("画布颜色保存与导出预览无溢出", testBackgroundAndPreview);
 test("文字配置栏独立菜单与响应式布局", testTextToolbarLayout);
 test("长按左键平移与快速拖动对象", testHoldPan);
 test("所有几何方法支持先选工具再选来源", testConstructionMethods);
+test("几何来源高亮和构造草稿不会保存", testConstructionPreview);
+test("Alt 临时跳过几何点吸附", testTemporarySnapBypass);
+test("几何交点与动态两点线随来源更新", testLinkedGeometryTools);
+test("两点中点与三点圆按来源保存", testCircleAndMidpointTools);
+test("多选沿各对象描边并标记几何点", testSelectionOutlines);
+test("选中对象的轮廓比悬停状态更粗", testSelectedOutlineIsThicker);
+test("直线与矩形的无字母控制点驱动图形", testFigureControlPoints);
+test("动点演示联动更新并恢复原位置", testPointPlayback);
 test("浅色和深色模式切换并独立于画板背景", testThemeToggle);
 test("导入 SVG 的两条边可分别选择并联动", testImportedEdges);
 test("先选整图再批量取中点和作垂线", testWholeShapeConstruction);
