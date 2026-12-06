@@ -14,7 +14,7 @@ SVG-Board 是一个运行在浏览器本地的矢量画板与动态几何编辑�
 
 首次打开时使用浅色界面，也可以切换到深色；选择会保存在当前浏览器。画布背景仍由每份画板单独设置。
 
-深灰工具区与浅色画布的搭配参考了 [GeoSketch](https://github.com/Allen-Lofy/GeoSketch)。同类工具仍收在 SVG-Board 原有的长按菜单里。
+长按左侧工具图标，可以切换同组工具。
 
 ![画板中居中显示的微程序控制器流程图](docs/images/workspace-flowchart.png)
 
