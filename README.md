@@ -4,6 +4,8 @@ SVG-Board 是一个运行在浏览器本地的矢量画板与动态几何编辑�
 
 如果你想了解源码怎么组织，可以先看 [项目结构](docs/PROJECT_STRUCTURE.md)；每个版本的具体变化记在 [更新记录](docs/CHANGELOG.md) 里，项目用到的第三方依赖与许可原文则汇总在 [第三方声明](docs/THIRD_PARTY_NOTICES.md) 中。
 
+[项目分工](docs/TEAM_RESPONSIBILITIES.md) · [演示视频（MP4）](docs/videos/svg-board-demo.mp4)
+
 ---
 
 ## 界面预览
